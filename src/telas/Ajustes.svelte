@@ -17,6 +17,11 @@
 
   const ativos = $derived(estado.comodos.filter((c) => c.ativo));
   const arquivados = $derived(estado.comodos.filter((c) => !c.ativo));
+  async function sairDaSessao() {
+    await api.sair().catch(() => {});
+    location.reload();
+  }
+
   const qtdItens = (id: number) => estado.itens.filter((i) => i.comodo_id === id).length;
 
   function abrir(c?: Comodo) {
@@ -173,8 +178,13 @@
   <h2 class="secao">Conta</h2>
   <div class="cartao conta">
     <p>Entrou como <strong>{estado.email}</strong></p>
-    <!-- Sai do Access: a próxima visita pede o código por e-mail de novo. -->
-    <a class="botao secundario" href="/cdn-cgi/access/logout"><LogOut size={18} /> Sair</a>
+    {#if estado.porSenha}
+      <!-- Fecha a sessão de usuário e senha: volta para a tela de login. -->
+      <button class="botao secundario" onclick={sairDaSessao}><LogOut size={18} /> Sair</button>
+    {:else}
+      <!-- Sai do Access: a próxima visita pede o código por e-mail de novo. -->
+      <a class="botao secundario" href="/cdn-cgi/access/logout"><LogOut size={18} /> Sair</a>
+    {/if}
   </div>
 </section>
 

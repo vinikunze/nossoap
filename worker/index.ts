@@ -1,8 +1,15 @@
-// API do app. Roda na Cloudflare, atrás do Access: só chega aqui quem fez
-// login. Mesmo assim, confere o e-mail contra a lista do casal, para que um
-// erro de configuração no Access não abra a lista para ninguém.
+// API do app. Duas portas de entrada:
+// - Cloudflare Access (código por e-mail): confere o e-mail contra a lista do
+//   casal, para que um erro de configuração no Access não abra a lista.
+// - Usuário e senha (worker/acesso.ts): sessão num cookie, para outras
+//   pessoas entrarem sem estar no Access (pedido do Vini em 06/12/2026).
+// Sem nenhuma das duas, a API responde 401 com codigo "login" e a tela
+// mostra o login.
 
 import { linkValido } from '../shared/texto';
+import {
+  conferirSenha, falhasRecentes, bloqueado, registrarFalha, limparFalhas, abrirSessao, usuarioDaSessao, fecharSessao,
+} from './acesso';
 import { AREAS } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
 
@@ -21,20 +28,24 @@ const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centa
   link, obs, comprado, comprado_em, criado_em`;
 
 class Erro extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public codigo?: string) {
     super(message);
   }
 }
 
-function json(dados: unknown, status = 200): Response {
+function json(dados: unknown, status = 200, extras: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(dados), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extras },
   });
 }
 
-async function quemEsta(env: Env, ctx: AccessCtx): Promise<string> {
-  if (!ctx.access) throw new Erro(401, 'Login necessário.');
+async function quemEsta(env: Env, ctx: AccessCtx, req: Request): Promise<string> {
+  if (!ctx.access) {
+    const usuario = await usuarioDaSessao(env, req);
+    if (usuario) return usuario;
+    throw new Erro(401, 'Entre com seu usuário e senha.', 'login');
+  }
   const identidade = await ctx.access.getIdentity();
   const email = identidade?.email?.trim().toLowerCase();
   const permitidos = env.EMAILS_PERMITIDOS.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
@@ -264,6 +275,26 @@ async function apagarComodo(env: Env, comodoId: number): Promise<Response> {
   return json({ ok: true });
 }
 
+// ---------- login com usuário e senha ----------
+
+async function entrar(env: Env, req: Request): Promise<Response> {
+  const ip = req.headers.get('cf-connecting-ip') ?? 'local';
+  if (bloqueado(await falhasRecentes(env, ip))) {
+    throw new Erro(429, 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
+  }
+  const b = await corpo(req);
+  const usuario = typeof b.usuario === 'string' ? b.usuario.slice(0, 60) : '';
+  const senha = typeof b.senha === 'string' ? b.senha.slice(0, 200) : '';
+  if (!usuario.trim() || !senha) throw new Erro(400, 'Preencha usuário e senha.');
+  const certo = await conferirSenha(env, usuario, senha);
+  if (!certo) {
+    await registrarFalha(env, ip);
+    throw new Erro(401, 'Usuário ou senha incorretos.');
+  }
+  await limparFalhas(env, ip);
+  return json({ usuario: certo }, 200, { 'set-cookie': await abrirSessao(env, certo) });
+}
+
 // ---------- rotas ----------
 
 async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
@@ -277,9 +308,13 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
     throw new Erro(403, 'Origem não permitida.');
   }
 
-  const email = await quemEsta(env, ctx);
+  // Entrar e sair não exigem estar logado.
+  if (recurso === 'entrar' && m === 'POST') return entrar(env, req);
+  if (recurso === 'sair' && m === 'POST') return json({ ok: true }, 200, { 'set-cookie': await fecharSessao(env, req) });
 
-  if (recurso === 'eu' && m === 'GET') return json({ email });
+  const email = await quemEsta(env, ctx, req);
+
+  if (recurso === 'eu' && m === 'GET') return json({ email, porSenha: !ctx.access });
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
@@ -317,7 +352,7 @@ export default {
     try {
       return await api(req, env, ctx);
     } catch (e) {
-      if (e instanceof Erro) return json({ erro: e.message }, e.status);
+      if (e instanceof Erro) return json({ erro: e.message, codigo: e.codigo }, e.status);
       console.error(e);
       return json({ erro: 'Erro inesperado. Tente de novo.' }, 500);
     }
