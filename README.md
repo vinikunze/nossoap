@@ -90,4 +90,13 @@ MCP, registre também em `d1_migrations`.
   da Vercel (o app de viagem antigo, em Next.js) continua ligado a ele e
   falhava em todo push, porque aqui não há mais Next.js. Quem publica este app
   é a Cloudflare (Workers Builds).
+- **Login com usuário e senha, além do Access** (06/12/2026). Para outras
+  pessoas entrarem, a API aceita também uma sessão aberta pela tela de login
+  (`worker/acesso.ts`). A senha nunca fica no código: só o hash PBKDF2-SHA256
+  (100 mil iterações, o máximo da Cloudflare) com sal, na tabela `acessos`.
+  O cookie é HttpOnly e Secure, e o banco guarda só o SHA-256 do token. Mais
+  de 8 senhas erradas do mesmo IP em 15 minutos bloqueiam o login por 15 minutos.
+  Criar outro acesso ou trocar a senha:
+  `node scripts/criar-acesso.mjs <usuario> <senha>` e rodar o SQL que ele
+  imprime no D1 (trocar a senha derruba as sessões abertas).
 

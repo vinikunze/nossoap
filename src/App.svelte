@@ -9,6 +9,8 @@
   import Ajustes from './telas/Ajustes.svelte';
   import FormItem from './telas/FormItem.svelte';
   import Comprar from './telas/Comprar.svelte';
+  import Login from './telas/Login.svelte';
+  import { api, ErroApi, PRECISA_ENTRAR } from './lib/api';
   import { porComodo } from '../shared/resumo';
   import { House, ListChecks, Settings, Plus } from '@lucide/svelte';
 
@@ -27,17 +29,43 @@
   let rota = $state(lerRota());
   let pronto = $state(false);
   let erroInicial = $state('');
+  // Sem sessão (ou ela venceu): mostra a tela de login no lugar do app.
+  let precisaEntrar = $state(false);
+
+  function carregar() {
+    erroInicial = '';
+    estado.carregar()
+      .then(() => {
+        pronto = true;
+        precisaEntrar = false;
+      })
+      .catch((e) => {
+        if (e instanceof ErroApi && e.status === 401 && precisaEntrar) return;
+        erroInicial = e.message;
+      });
+  }
+
+  async function sair() {
+    await api.sair().catch(() => {});
+    location.reload();
+  }
 
   onMount(() => {
     const aoMudar = () => {
       rota = lerRota();
       window.scrollTo({ top: 0 });
     };
+    const aoPrecisarEntrar = () => {
+      precisaEntrar = true;
+      estado.gaveta = null;
+    };
     window.addEventListener('hashchange', aoMudar);
-    estado.carregar()
-      .then(() => (pronto = true))
-      .catch((e) => (erroInicial = e.message));
-    return () => window.removeEventListener('hashchange', aoMudar);
+    window.addEventListener(PRECISA_ENTRAR, aoPrecisarEntrar);
+    carregar();
+    return () => {
+      window.removeEventListener('hashchange', aoMudar);
+      window.removeEventListener(PRECISA_ENTRAR, aoPrecisarEntrar);
+    };
   });
 
   const comodoAberto = $derived(rota.comodoId ? estado.comodo(rota.comodoId) : undefined);
@@ -54,6 +82,9 @@
   const fechar = () => (estado.gaveta = null);
 </script>
 
+{#if precisaEntrar}
+  <Login aoEntrar={carregar} />
+{:else}
 <div class="casca">
   <nav class="lateral" aria-label="Telas">
     <div class="logo">
@@ -100,7 +131,7 @@
           <p>{erroInicial}</p>
           <div class="botoes-erro">
             <button class="botao" onclick={() => location.reload()}>Tentar de novo</button>
-            <a class="botao secundario" href="/cdn-cgi/access/logout">Sair</a>
+            <button class="botao secundario" onclick={sair}>Sair</button>
           </div>
         </div>
       {:else if !pronto}
@@ -148,6 +179,7 @@
       {#key g.item.id}<Comprar item={g.item} {fechar} />{/key}
     {/if}
   </Gaveta>
+{/if}
 {/if}
 
 <Aviso />

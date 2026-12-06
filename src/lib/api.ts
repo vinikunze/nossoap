@@ -7,6 +7,8 @@ export class ErroApi extends Error {
 }
 
 const RECARREGOU = 'nossoap:recarregou';
+/** Evento disparado quando a API pede login (sessão acabou ou nunca existiu). */
+export const PRECISA_ENTRAR = 'nossoap:precisa-entrar';
 
 async function pedir<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
   let r: Response;
@@ -22,7 +24,13 @@ async function pedir<T>(metodo: string, caminho: string, corpo?: unknown): Promi
   } catch {
     throw new ErroApi(0, 'Sem conexão. Confira a internet e tente de novo.');
   }
-  if (r.type === 'opaqueredirect' || r.status === 401) {
+  const dados = await r.json().catch(() => ({})) as { erro?: string; codigo?: string };
+  if (r.status === 401 && dados.codigo === 'login') {
+    // Sem sessão: a tela de login aparece (App.svelte escuta este aviso).
+    window.dispatchEvent(new Event(PRECISA_ENTRAR));
+    throw new ErroApi(401, dados.erro ?? 'Entre com seu usuário e senha.');
+  }
+  if (r.type === 'opaqueredirect' || (r.status === 401 && caminho !== 'entrar')) {
     // Sessão do Access expirou: recarregar leva para o login. Uma vez só por
     // minuto: se o login não chega na API, recarregar de novo viraria um laço
     // sem fim (foi o que aconteceu na primeira publicação, em 08/11/2026).
@@ -34,8 +42,7 @@ async function pedir<T>(metodo: string, caminho: string, corpo?: unknown): Promi
     }
     throw new ErroApi(401, 'Não deu para confirmar o seu login. Toque em Sair e entre de novo com o código do e-mail.');
   }
-  const dados = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ErroApi(r.status, (dados as { erro?: string }).erro ?? 'Algo deu errado.');
+  if (!r.ok) throw new ErroApi(r.status, dados.erro ?? 'Algo deu errado.');
   return dados as T;
 }
 
@@ -51,7 +58,9 @@ export interface DadosItem {
 }
 
 export const api = {
-  eu: () => pedir<{ email: string }>('GET', 'eu'),
+  eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
+  entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
+  sair: () => pedir<{ ok: true }>('POST', 'sair'),
   dados: () => pedir<{ comodos: Comodo[]; itens: Item[] }>('GET', 'dados'),
   criarItem: (i: DadosItem & { chave: string }) => pedir<Item>('POST', 'itens', i),
   editarItem: (id: number, i: DadosItem) => pedir<Item>('PUT', `itens/${id}`, i),

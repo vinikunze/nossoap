@@ -122,6 +122,17 @@ redesenhada em metros em `shared/planta.ts`.
 - **Instalável** na tela do celular (ícone, abre sem barra do navegador).
 - **Nenhuma notificação.**
 
+## Login para outras pessoas (06/12/2026)
+
+O Vini pediu um login com usuário e senha para outras pessoas acessarem.
+Tela própria no visual do app (planta do apartamento desenhada em dourado
+sobre o azul-marinho). Acesso criado: usuário `viniesophia` (a senha foi
+combinada com o Vini e não fica escrita no repositório).
+
+Para as outras pessoas chegarem até o login, o Cloudflare Access precisa estar
+desligado no Worker. Com o Access ligado, quem entra pelo código do e-mail
+continua entrando direto, sem ver o login.
+
 ## Infraestrutura: tudo na Cloudflare, plano gratuito
 
 Mesmo desenho do `assessor-do-casal/app`.

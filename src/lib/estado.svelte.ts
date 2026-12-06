@@ -6,6 +6,8 @@ import { api } from './api';
 
 class Estado {
   email = $state('');
+  /** Entrou com usuário e senha (e não pelo código do e-mail do Access). */
+  porSenha = $state(false);
   comodos = $state<Comodo[]>([]);
   itens = $state<Item[]>([]);
 
@@ -31,6 +33,7 @@ class Estado {
   async carregar() {
     const [eu, dados] = await Promise.all([api.eu(), api.dados()]);
     this.email = eu.email;
+    this.porSenha = eu.porSenha;
     this.comodos = dados.comodos;
     this.itens = dados.itens;
   }
