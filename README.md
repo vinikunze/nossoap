@@ -19,7 +19,7 @@ tudo.
 | `src/` | Telas (Svelte 5). A maquete 3D é `src/lib/planta3d.ts` (Three.js, carregado só quando aparece) |
 | `migrations/` | Estrutura do banco |
 | `tests/` | Testes da lógica (`npm test`) |
-| `scripts/testar-api.mjs` | 52 verificações da API contra o servidor local |
+| `scripts/testar-api.mjs` | 70 verificações da API contra o servidor local |
 
 ## Rodar no computador
 
@@ -116,3 +116,16 @@ MCP, registre também em `d1_migrations`.
   buracos, como o vão entre pernas) e o Three.js o estende na profundidade do
   item (`ExtrudeGeometry`). A textura das laterais é a foto com a cor da beirada
   "vazada" para o fundo, senão elas pegariam o transparente.
+- **Uma conta só para "onde fica cada móvel"** (07/12/2026): `montar()` em
+  `shared/planta.ts` decide lugar e tamanho real de cada peça e item no chão;
+  a maquete desenha a partir dela e o "não cabe" (`conflitos()`) confere a
+  partir dela. Se fossem duas contas, o aviso apontaria para um móvel que
+  não está onde aparece. O teste "a planta como foi desenhada não dá aviso"
+  pega peça nova desenhada em cima de outra.
+- **Ler a página da loja pela API, não pelo aparelho** (`worker/link.ts`): o
+  navegador não deixa um site ler outro (CORS), e a foto baixada direto da
+  loja "suja" o canvas e impede tirar o fundo. A API só busca http/https
+  público (nada de localhost, IP direto ou porta estranha), com 8 s e 3 MB
+  de limite (6 MB na foto). No servidor local (`npm run dev`) a busca não
+  sai para a internet neste ambiente; o leitor é testado em
+  `tests/link.test.ts` com HTML no formato das lojas.

@@ -3,13 +3,15 @@
   // repassa a lista a cada mudança: marcar um item como comprado deixa o
   // móvel sólido na hora.
   import { onMount } from 'svelte';
-  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2 } from '@lucide/svelte';
-  import type { AreaId } from '../../shared/planta';
+  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes } from '@lucide/svelte';
+  import type { AreaId, Conflito } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais } from '../../shared/resumo';
   import { estado } from './estado.svelte';
   import type { InfoArea, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
-  import { nomeDaPrioridade } from '../../shared/tipos';
+  import { nomeDaPrioridade, type Item } from '../../shared/tipos';
+  import { formatar } from '../../shared/dinheiro';
+  import { enderecoFotoOpcao } from './api';
 
   let { modo }: { modo: 'geral' | AreaId } = $props();
 
@@ -48,13 +50,38 @@
       (toque ? ' · arraste de lado para girar' : ' · arraste para girar · Ctrl + rodinha para zoom'),
   );
 
+  /** O item como a maquete deve mostrar: com a opção que está sendo provada no lugar dele. */
+  function naMaquete(i: Item): Item {
+    const o = i.opcao_ativa ? estado.opcoes.find((x) => x.id === i.opcao_ativa) : undefined;
+    if (!o) return i;
+    return {
+      ...i, foto: o.foto, foto_url: enderecoFotoOpcao(o),
+      largura_cm: o.largura_cm, altura_cm: o.altura_cm, profundidade_cm: o.profundidade_cm,
+      estimado_centavos: o.preco_centavos ?? i.estimado_centavos,
+    };
+  }
+
   const infos = $derived<InfoArea[]>(
     AREAS.map((a) => {
       const c = estado.comodos.find((x) => x.area === a.id && x.ativo);
-      const itens = c ? estado.itens.filter((i) => i.comodo_id === c.id) : [];
+      const itens = c ? estado.itens.filter((i) => i.comodo_id === c.id).map(naMaquete) : [];
       return { id: a.id, rotulo: c?.nome ?? a.nome, progresso: totais(itens).progresso, itens, temComodo: !!c };
     }),
   );
+
+  // Provador: itens deste cômodo que têm opções para comparar.
+  const provador = $derived(
+    modo === 'geral'
+      ? []
+      : (infos.find((x) => x.id === modo)?.itens ?? [])
+          .filter((i) => !i.comprado)
+          .map((i) => ({ item: estado.itens.find((x) => x.id === i.id)!, opcoes: estado.opcoesDo(i.id) }))
+          .filter((x) => x.item && x.opcoes.length),
+  );
+
+  // "Não cabe": o que a maquete achou (só os do cômodo, fora da vista geral).
+  let avisos = $state<Conflito[]>([]);
+  const avisosDoEscolhido = $derived(escolhido ? avisos.filter((a) => a.id === escolhido!.chave) : []);
 
   function temWebGL(): boolean {
     try {
@@ -87,6 +114,7 @@
           aoMoverMovel: (l) => estado.moverMovel(l),
           aoVoltarMovel: (chave) => estado.voltarMovel(chave),
           aoSelecionar: (m) => (escolhido = m),
+          aoAvisos: (a) => (avisos = a),
         });
         situacao = 'pronta';
       })
@@ -121,6 +149,9 @@
     <div class="arrumar3d" role="group" aria-label="Arrumar os móveis">
       {#if escolhido}
         <strong title={escolhido.nome}>{escolhido.nome}</strong>
+        {#if avisosDoEscolhido.length}
+          <em class="aviso-escolhido"><TriangleAlert size={14} /> {avisosDoEscolhido.map((a) => a.texto.replace(escolhido!.nome + ' ', '')).join(' · ')}</em>
+        {/if}
         <button onclick={() => planta?.girarEscolhido()}><RotateCw size={16} /> Girar</button>
         {#if escolhido.movido}
           <button onclick={() => planta?.voltarEscolhido()}><Undo2 size={16} /> Lugar original</button>
@@ -151,6 +182,35 @@
     {/if}
     <p class="como">{situacao === 'pronta' ? dica : ''}</p>
   </div>
+  {#if avisos.length && situacao === 'pronta'}
+    <section class="avisos3d" aria-live="polite">
+      <h3><TriangleAlert size={16} /> {avisos.length === 1 ? 'Um aviso' : `${avisos.length} avisos`} de espaço</h3>
+      <ul>
+        {#each avisos as a (a.id + a.tipo)}<li>{a.texto}.</li>{/each}
+      </ul>
+      <small>Marcado em vermelho no chão da maquete. A planta é aproximada: na dúvida, meçam.</small>
+    </section>
+  {/if}
+  {#if provador.length && situacao === 'pronta'}
+    <section class="provador3d">
+      <h3><Shapes size={16} /> Provador</h3>
+      {#each provador as { item, opcoes } (item.id)}
+        <div class="provar" role="group" aria-label="Opções de {item.nome}">
+          <button class="qual" onclick={() => abrirItem(item.id)}>{item.nome}</button>
+          <div class="fichas">
+            <button aria-pressed={!item.opcao_ativa} onclick={() => estado.provar(item, null)}>
+              Atual{#if item.estimado_centavos}<small class="num">{formatar(item.estimado_centavos)}</small>{/if}
+            </button>
+            {#each opcoes as o (o.id)}
+              <button aria-pressed={item.opcao_ativa === o.id} onclick={() => estado.provar(item, o.id)} title={o.nome}>
+                <span class="o">{o.nome}</span>{#if o.preco_centavos}<small class="num">{formatar(o.preco_centavos)}</small>{/if}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </section>
+  {/if}
   {#if moduloAberto}
     <section class="dentro" aria-live="polite">
       <header>
@@ -297,6 +357,30 @@
   .arrumar3d .pronto :global(svg) { color: var(--dourado-claro); }
   .botoes3d .arrumar { width: auto; padding: 0 var(--esp-3); gap: 6px; display: inline-flex; font-size: var(--fs-200); font-weight: var(--fw-semi); }
   .botoes3d .arrumar[aria-pressed='true'] { background: var(--marinho); border-color: var(--marinho); color: #fff; }
+
+  .aviso-escolhido { flex-basis: 100%; order: 5; display: flex; align-items: center; gap: 4px; font-style: normal; font-size: var(--fs-100); color: var(--vermelho); }
+  .aviso-escolhido :global(svg) { flex: none; }
+
+  /* Avisos de espaço e provador, embaixo da maquete. */
+  .avisos3d, .provador3d { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
+  .avisos3d { background: var(--vermelho-suave); }
+  .avisos3d h3, .provador3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
+  .avisos3d h3 { color: var(--vermelho); }
+  .provador3d h3 { color: var(--marinho-forte); }
+  .avisos3d ul { margin: 0; padding-left: 1.2em; font-size: var(--fs-200); color: var(--texto); display: grid; gap: 2px; }
+  .avisos3d small { font-size: var(--fs-100); color: var(--texto-2); }
+  .provar { display: grid; gap: 6px; }
+  .qual { justify-self: start; border: 0; background: none; padding: 0; font-size: var(--fs-200); color: var(--texto-2); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--borda); text-underline-offset: 3px; }
+  .fichas { display: flex; gap: var(--esp-2); overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+  .fichas button {
+    flex: none; display: grid; justify-items: start; gap: 0; max-width: 180px; min-height: 44px; padding: 4px var(--esp-3);
+    border: 1px solid var(--borda); border-radius: var(--r-1); background: var(--superficie); color: var(--marinho);
+    font-size: var(--fs-200); font-weight: var(--fw-semi); text-align: left;
+  }
+  .fichas .o { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fichas small { font-size: var(--fs-100); color: var(--texto-3); font-weight: var(--fw-normal); }
+  .fichas button[aria-pressed='true'] { background: var(--marinho); border-color: var(--marinho); color: #fff; }
+  .fichas button[aria-pressed='true'] small { color: var(--dourado-claro); }
 
   /* O que tem dentro do armário ou gaveta aberto. */
   .dentro { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4) var(--esp-4); display: grid; gap: var(--esp-2); }

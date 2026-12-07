@@ -142,6 +142,43 @@ redesenhada em metros em `shared/planta.ts`.
 - O Three.js só é baixado quando a maquete aparece (145 KB comprimido); a
   lista sozinha tem 40 KB.
 
+## Provador, "não cabe" e preencher pelo link (pedido do Vini, 07/12/2026)
+
+- **Provador de opções.** No item já salvo, "Opções para comparar" guarda até
+  10 candidatos (o sofá A, o B…), cada um com nome, preço, link, medidas,
+  observação e foto (tabelas `opcoes` e `fotos_opcoes`). Embaixo da maquete do
+  cômodo, a faixa "Provador" mostra "Atual" e cada opção com o preço: tocar
+  numa põe ela na maquete, no lugar do item (foto e tamanho dela), para os
+  dois (`itens.opcao_ativa`). "É essa" passa o preço, o link, as medidas e a
+  foto da opção para o item (o nome do item fica) e tira a opção da lista.
+  Apagar a opção que está na maquete devolve o item (ON DELETE SET NULL).
+- **"Não cabe".** A maquete confere o que está no chão de cada cômodo: o que
+  é maior que o cômodo, o que bate em outro móvel (mais de 1 cm, para as
+  medidas arredondadas da planta não darem alarme falso) e o que entra no
+  arco de uma porta abrindo. Aparece em vermelho no chão, numa lista embaixo
+  da maquete e, no modo Arrumar, na faixa do móvel escolhido, ao vivo
+  enquanto arrasta. Ficam de fora: tapete, coisas no alto e pares que se
+  encostam de propósito (cadeira e mesa, cama e cabeceira). Com medida, o
+  móvel desenhado também passa a ter o tamanho real, com ou sem foto. No
+  cadastro, abaixo das medidas, o app mostra o espaço desenhado para aquele
+  móvel e avisa quando a medida passa dele.
+  - A planta é aproximada (arredondada da imagem do Vini). O aviso é para
+    olhar com atenção, não uma garantia: meçam o vão antes de comprar.
+  - Ajuste feito: o vaso de planta da sala estava desenhado em cima do rack
+    (25 cm). Rack ficou com 1,30 m e a planta foi para o canto.
+- **Preencher pelo link.** Ao lado do link da loja (no item e na opção), o
+  botão "Preencher" pede à API para ler a página do produto
+  (`worker/link.ts`): nome, preço e foto vêm dos dados que as lojas põem para
+  o Google (JSON-LD "Product") ou das etiquetas de compartilhamento (og:);
+  medidas, do texto ("Largura: 210 cm", "L x A x P: 210 x 88 x 92 cm"). A
+  foto passa pela API (`/api/link-imagem`) para o aparelho poder tirar o
+  fundo, como numa foto escolhida. Só completa: o nome que vocês deram não é
+  trocado, e o app diz o que achou e o que faltou.
+  - **Nem toda loja deixa.** Lojas grandes (Amazon, Mercado Livre, Magalu e
+    outras) costumam bloquear leitura automática ou montar a página só no
+    navegador; aí o app avisa e o resto é à mão. Não dá para saber de antemão
+    quais funcionam: só testando com o link de verdade.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero
@@ -198,7 +235,6 @@ no app de finanças.
 
 - Integração com o app de finanças (lançar o gasto lá ao marcar comprado).
   Os apps ficam separados; dá para ligar depois.
-- Comparar várias lojas para o mesmo item.
 - Marcar presentes recebidos (chá de casa nova).
 - Inspirações / itens "em dúvida".
 - IA, WhatsApp, notificações.

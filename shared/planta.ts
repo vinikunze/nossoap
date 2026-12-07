@@ -256,11 +256,11 @@ export const AREAS: Area[] = [
       { id: 'cadeiras', modelo: 'cadeiras', ret: { x: 3.42, z: 0.25, w: 1.48, d: 1.2 }, h: 0.9, frente: 'x+', chaves: ['cadeira', 'banqueta'], acompanha: true },
       { id: 'sofa', modelo: 'sofa', ret: { x: 2.52, z: 2.55, w: 0.9, d: 1.9 }, h: 0.85, frente: 'x+', chaves: ['sofa', 'poltrona'] },
       { id: 'tapete', modelo: 'tapete', ret: { x: 3.5, z: 2.5, w: 1.45, d: 1.95 }, h: 0.015, chaves: ['tapete'] },
-      { id: 'rack', modelo: 'rack', ret: { x: 4.85, z: 2.95, w: 0.36, d: 1.4 }, h: 0.5, frente: 'x-', chaves: ['rack', 'painel', 'aparador', 'estante'] },
+      { id: 'rack', modelo: 'rack', ret: { x: 4.85, z: 3.0, w: 0.36, d: 1.3 }, h: 0.5, frente: 'x-', chaves: ['rack', 'painel', 'aparador', 'estante'] },
       { id: 'tv', modelo: 'tv', ret: { x: 5.05, z: 3.05, w: 0.08, d: 1.2 }, y: 0.55, h: 0.7, frente: 'x-', chaves: ['tv', 'televis', 'smart tv'] },
       { id: 'luminaria', modelo: 'luminaria', ret: { x: 2.58, z: 2.08, w: 0.36, d: 0.36 }, h: 1.6, chaves: LUZ },
       { id: 'cortina', modelo: 'cortina', ret: { x: 2.85, z: 4.48, w: 1.85, d: 0.08 }, h: 2.3, frente: 'z-', chaves: CORTINA },
-      { id: 'planta', modelo: 'planta', ret: { x: 4.85, z: 4.1, w: 0.34, d: 0.34 }, h: 0.95, chaves: ['planta', 'vaso de planta'] },
+      { id: 'planta', modelo: 'planta', ret: { x: 4.88, z: 4.31, w: 0.28, d: 0.28 }, h: 0.95, chaves: ['planta', 'vaso de planta'] },
       { id: 'quadro', modelo: 'quadro', ret: { x: 2.51, z: 2.9, w: 0.04, d: 1.1 }, y: 1.35, h: 0.6, frente: 'x+', chaves: ['quadro'] },
     ],
     apoio: { x: 2.6, z: 1.2, w: 0.75, d: 0.75, y: 0 },
@@ -507,4 +507,197 @@ export function lugarPadrao(a: Area, k: number): [number, number] {
   const [dx, dz] = passos[k % passos.length];
   const [cx, cz] = meio(a.ret);
   return prenderNaArea(a, cx + dx, cz + dz, 0.4, 0.4);
+}
+
+/** Nome para mostrar de cada tipo de móvel (decoração e avisos). */
+export const NOME_PECA: Partial<Record<Modelo, string>> = {
+  geladeira: 'Geladeira', fogao: 'Fogão', bancada: 'Bancada', lavadora: 'Máquina de lavar', varal: 'Varal',
+  sofa: 'Sofá', mesa: 'Mesa', cadeiras: 'Cadeiras', tapete: 'Tapete', rack: 'Rack', mesa_centro: 'Mesa de centro',
+  luminaria: 'Luminária', planta: 'Planta', cama_casal: 'Cama de casal', cama_solteiro: 'Cama de solteiro',
+  criados: 'Criados-mudos', comoda: 'Cômoda', escrivaninha: 'Escrivaninha', cadeira: 'Cadeira', lixeira: 'Lixeira',
+  tanque: 'Tanque', vaso: 'Vaso sanitário', box: 'Box', guarda_roupa: 'Guarda-roupa', rodape: 'Armário da cozinha',
+};
+
+type Medidas = Pick<Item, 'largura_cm' | 'altura_cm' | 'profundidade_cm'>;
+
+/** Largura (ao longo da frente) e fundo do lugar desenhado da peça, em metros. */
+export function espacoDaPeca(p: Peca): { largura: number; fundo: number } {
+  const deLado = p.frente === 'x+' || p.frente === 'x-';
+  return deLado ? { largura: p.ret.d, fundo: p.ret.w } : { largura: p.ret.w, fundo: p.ret.d };
+}
+
+/**
+ * A peça no tamanho real do item (largura ao longo da frente), com o mesmo
+ * meio, puxada para dentro do cômodo se passar da parede. Sem medida, o
+ * tamanho desenhado na planta.
+ */
+export function pecaComMedidas(a: Area, p: Peca, i?: Medidas | null): Peca {
+  if (!i || (!i.largura_cm && !i.altura_cm && !i.profundidade_cm)) return p;
+  const deLado = p.frente === 'x+' || p.frente === 'x-';
+  const esp = espacoDaPeca(p);
+  const larg = i.largura_cm ? i.largura_cm / 100 : esp.largura;
+  const fundo = i.profundidade_cm ? i.profundidade_cm / 100 : esp.fundo;
+  const w = deLado ? fundo : larg, d = deLado ? larg : fundo;
+  const [cx, cz] = prenderNaArea(a, ...meio(p.ret), w, d);
+  return { ...p, ret: { x: cx - w / 2, z: cz - d / 2, w, d }, h: i.altura_cm ? i.altura_cm / 100 : p.h };
+}
+
+// ---------- "não cabe" (pedido do Vini em 07/12/2026) ----------
+//
+// Confere o que está no chão: passa do tamanho do cômodo, bate em outro móvel
+// ou fica no caminho de uma porta abrindo. A planta é aproximada (medidas
+// arredondadas), então o aviso é para olhar com atenção, não uma certeza.
+
+/** Uma coisa no chão, para conferir. */
+export interface Caixa {
+  id: string;
+  nome: string;
+  ret: Ret;
+  y: number;
+  h: number;
+  modelo?: Modelo;
+  /** Da lista de vocês (é o que o aviso aponta). O resto só atrapalha. */
+  sujeito: boolean;
+}
+
+export type TipoConflito = 'tamanho' | 'movel' | 'porta';
+
+export interface Conflito {
+  id: string;
+  nome: string;
+  tipo: TipoConflito;
+  texto: string;
+}
+
+/** Pares que se encostam de propósito: cadeira embaixo da mesa, cama na cabeceira. */
+const JUNTOS: [Modelo, Modelo][] = [['cadeiras', 'mesa'], ['cadeira', 'escrivaninha'], ['cama_casal', 'criados']];
+/** Encostar até 1 cm não conta: as medidas da planta são arredondadas. */
+const FOLGA = 0.01;
+
+const DA_PORTA: Record<string, string> = { entrada: 'da entrada', bwc: 'do banheiro', quarto1: 'do quarto 01', quarto2: 'do quarto 02' };
+
+function cruza(a: Ret, b: Ret): Ret | null {
+  const x = Math.max(a.x, b.x), z = Math.max(a.z, b.z);
+  const w = Math.min(a.x + a.w, b.x + b.w) - x, d = Math.min(a.z + a.d, b.z + b.d) - z;
+  return w > FOLGA && d > FOLGA ? { x, z, w, d } : null;
+}
+
+/** O móvel entra no quarto de círculo que a folha da porta varre ao abrir. */
+export function bateNaPorta(r: Ret, p: Porta): boolean {
+  const l = p.ate - p.de;
+  const ao = p.dobradica === 'inicio' ? p.de : p.ate;
+  const [cx, cz] = p.eixo === 'x' ? [ao, p.linha] : [p.linha, ao];
+  const fora = p.abre > 0 ? p.linha : p.linha - l;
+  const quadrado: Ret = p.eixo === 'x' ? { x: p.de, z: fora, w: l, d: l } : { x: fora, z: p.de, w: l, d: l };
+  const c = cruza(r, quadrado);
+  if (!c) return false;
+  // Ponto do pedaço que cruza mais perto da dobradiça: dentro do arco?
+  const px = Math.max(c.x, Math.min(cx, c.x + c.w)), pz = Math.max(c.z, Math.min(cz, c.z + c.d));
+  return Math.hypot(px - cx, pz - cz) < l - 0.02;
+}
+
+const noChao = (c: Caixa) => c.y < 0.3 && c.h >= 0.1 && c.modelo !== 'tapete';
+const juntos = (a: Caixa, b: Caixa) =>
+  JUNTOS.some(([m, n]) => (a.modelo === m && b.modelo === n) || (a.modelo === n && b.modelo === m));
+const emCm = (m: number) => `${Math.round(m * 100)} cm`;
+/** "Cadeiras batem", "Sofá + Poltrona batem", "Mesa bate". */
+const plural = (nome: string) => nome.includes(' + ') || /s$/i.test(nome.split(' ')[0]);
+
+export function conflitos(a: Area, caixas: Caixa[]): Conflito[] {
+  const res: Conflito[] = [];
+  const chao = caixas.filter(noChao);
+  chao.forEach((c, k) => {
+    if (!c.sujeito) return;
+    const add = (tipo: TipoConflito, texto: string) => res.push({ id: c.id, nome: c.nome, tipo, texto });
+    const p = plural(c.nome);
+    if (c.ret.w > a.ret.w + FOLGA || c.ret.d > a.ret.d + FOLGA) {
+      const [mov, lado] = c.ret.w > a.ret.w + FOLGA ? [c.ret.w, a.ret.w] : [c.ret.d, a.ret.d];
+      add('tamanho', `${c.nome} ${p ? 'têm' : 'tem'} ${emCm(mov)} e o cômodo, ${emCm(lado)}`);
+      return;
+    }
+    const porta = PORTAS.find((p) => bateNaPorta(c.ret, p));
+    if (porta) add('porta', `${c.nome} ${p ? 'ficam' : 'fica'} no caminho da porta ${DA_PORTA[porta.id] ?? porta.nome}`);
+    // Entre duas coisas da lista, o aviso sai uma vez só.
+    const outro = chao.find((o, j) => o !== c && !(o.sujeito && j < k) && !juntos(c, o) && cruza(c.ret, o.ret));
+    if (outro) add('movel', `${c.nome} ${p ? 'batem' : 'bate'} em ${outro.sujeito ? outro.nome : outro.nome.toLowerCase()}`);
+  });
+  return res;
+}
+
+// ---------- onde cada coisa da lista fica no chão ----------
+// Usado pela maquete (para desenhar) e pelo "não cabe" (para conferir): os
+// dois precisam ver o mesmo lugar, senão o aviso aponta um móvel fantasma.
+
+export interface PecaMontada {
+  peca: Peca;
+  /** No lugar escolhido e no tamanho real do item. */
+  lugar: Peca;
+  itens?: Item[];
+  /** O item da peça (não um que só "acompanha"): dá a foto e as medidas. */
+  principal?: Item;
+  situacao: 'vazio' | 'falta' | 'comprado';
+  chave: string;
+  movel: boolean;
+}
+
+export interface ItemMontado {
+  item: Item;
+  /** Pegada no chão já girada, com o meio no lugar. */
+  ret: Ret;
+  largura: number;
+  fundo: number;
+  rot: number;
+  chave: string;
+}
+
+export interface Montagem {
+  pecas: PecaMontada[];
+  noChao: ItemMontado[];
+  distribuicao: Distribuicao;
+}
+
+export function montar(a: Area, itens: Item[], layout: Record<string, Layout>): Montagem {
+  const distribuicao = distribuir(a, itens);
+  const pecas: PecaMontada[] = a.pecas.filter((p) => !p.fixa).map((p) => {
+    const movel = pecaMovel(p);
+    const chave = chavePeca(a.id, p);
+    const doLugar = movel ? pecaNoLugar(a, p, layout[chave]) : p;
+    const its = distribuicao.pecas.get(p.id);
+    const proprios = its?.filter((i) => pecaDoItem(a, i.nome) === p) ?? [];
+    const principal = proprios.find((i) => i.foto) ?? proprios.find((i) => i.largura_cm || i.profundidade_cm || i.altura_cm);
+    return { peca: p, lugar: pecaComMedidas(a, doLugar, principal), itens: its, principal, situacao: situacao(its), chave, movel };
+  });
+  const noChao = distribuicao.pequenos.filter(vaiNoChao).map((item, k): ItemMontado => {
+    const chave = chaveItem(item);
+    const l = layout[chave];
+    const rot = l?.rot ?? 0;
+    const largura = item.largura_cm ? item.largura_cm / 100 : 0.5;
+    const fundo = item.profundidade_cm ? item.profundidade_cm / 100 : Math.min(largura, 0.5);
+    const [w, d] = rot % 2 ? [fundo, largura] : [largura, fundo];
+    const [x0, z0] = l ? [l.x, l.z] : lugarPadrao(a, k);
+    const [x, z] = prenderNaArea(a, x0, z0, w, d);
+    return { item, ret: { x: x - w / 2, z: z - d / 2, w, d }, largura, fundo, rot, chave };
+  });
+  return { pecas, noChao, distribuicao };
+}
+
+const nomeDosItens = (its: Item[] | undefined, p: Peca) => its?.length ? its.map((i) => i.nome).join(' + ') : NOME_PECA[p.modelo] ?? 'Móvel';
+
+/** Tudo que ocupa o chão do cômodo, para o conferir() — os da lista marcados. */
+export function caixasDe(a: Area, m: Montagem): Caixa[] {
+  const caixas: Caixa[] = [];
+  for (const p of a.pecas.filter((x) => x.fixa)) {
+    caixas.push({ id: chavePeca(a.id, p), nome: NOME_PECA[p.modelo] ?? 'Móvel', ret: p.ret, y: p.y ?? 0, h: p.h, modelo: p.modelo, sujeito: false });
+  }
+  for (const mod of a.modulos ?? []) caixas.push({ id: `modulo:${mod.id}`, nome: mod.nome, ret: mod.ret, y: mod.y, h: mod.h, sujeito: false });
+  for (const pm of m.pecas) {
+    caixas.push({
+      id: pm.chave, nome: nomeDosItens(pm.itens, pm.peca), ret: pm.lugar.ret, y: pm.lugar.y ?? 0, h: pm.lugar.h,
+      modelo: pm.peca.modelo, sujeito: pm.situacao !== 'vazio',
+    });
+  }
+  for (const n of m.noChao) {
+    caixas.push({ id: n.chave, nome: n.item.nome, ret: n.ret, y: 0, h: n.item.altura_cm ? n.item.altura_cm / 100 : 0.5, sujeito: true });
+  }
+  return caixas;
 }

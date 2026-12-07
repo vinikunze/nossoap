@@ -41,6 +41,37 @@ export interface Item {
   profundidade_cm: number | null;
   /** Versão da foto (data da última troca) ou null se não tem foto. */
   foto: string | null;
+  /** Opção sendo provada na maquete (ver Opcao). null = o próprio item. */
+  opcao_ativa: number | null;
+  /** Só na tela: a maquete mostra a foto desta outra origem (a da opção provada). */
+  foto_url?: string | null;
+}
+
+/** Um candidato para o mesmo item (o sofá A, o B…), para comparar antes de comprar. */
+export interface Opcao {
+  id: number;
+  item_id: number;
+  nome: string;
+  /** Por unidade. */
+  preco_centavos: number | null;
+  link: string | null;
+  largura_cm: number | null;
+  altura_cm: number | null;
+  profundidade_cm: number | null;
+  obs: string | null;
+  criado_em: string;
+  foto: string | null;
+}
+
+/** O que a API conseguiu ler da página de um produto. */
+export interface ProdutoDoLink {
+  nome: string | null;
+  preco_centavos: number | null;
+  imagem: string | null;
+  largura_cm: number | null;
+  altura_cm: number | null;
+  profundidade_cm: number | null;
+  link: string;
 }
 
 /** Posição de um móvel ou item arrastado na maquete. */

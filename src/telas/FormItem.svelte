@@ -2,17 +2,20 @@
   // Cadastrar ou editar um item. Só nome e cômodo são obrigatórios: o resto
   // dá para completar depois, quando pesquisarem preço.
   import { untrack } from 'svelte';
-  import { onDestroy } from 'svelte';
-  import { Minus, Plus, Trash, Undo2, ImagePlus, Ruler, Eraser } from '@lucide/svelte';
-  import type { Item, Prioridade } from '../../shared/tipos';
+  import { Minus, Plus, Trash, Undo2, Eye, ChevronRight, Shapes } from '@lucide/svelte';
+  import type { Item, Opcao, Prioridade, ProdutoDoLink } from '../../shared/tipos';
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
+  import { area, pecaDoItem, espacoDaPeca, NOME_PECA } from '../../shared/planta';
   import { estado } from '../lib/estado.svelte';
-  import { api, novaChave, enderecoFoto } from '../lib/api';
-  import { prepararFoto } from '../lib/imagem';
+  import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
   import CampoValor from '../lib/CampoValor.svelte';
+  import CampoFoto from '../lib/CampoFoto.svelte';
+  import CampoMedidas from '../lib/CampoMedidas.svelte';
+  import CampoLink from '../lib/CampoLink.svelte';
   import Icone from '../lib/Icone.svelte';
+  import FormOpcao from './FormOpcao.svelte';
 
   let { editar, comodoInicial, fechar }: { editar?: Item; comodoInicial?: number; fechar: () => void } = $props();
 
@@ -33,52 +36,47 @@
   let profundidade = $state<number | null>(base?.profundidade_cm ?? null);
 
   // Foto: escolhida aqui, enviada só ao salvar. 'tirar' = apagar a que existe.
-  let arquivo: File | null = null;
-  let fotoNova = $state<{ blob: Blob; url: string; semFundo: boolean } | null>(null);
+  let fotoNova = $state<Blob | null>(null);
   let tirarFoto = $state(false);
-  let comFundo = $state(false);
-  let preparando = $state(false);
-  let avisoFoto = $state('');
-  const fotoAtual = $derived(fotoNova?.url ?? (tirarFoto || !base ? null : enderecoFoto(base)));
-  onDestroy(() => fotoNova && URL.revokeObjectURL(fotoNova.url));
+  let campoFoto: CampoFoto;
 
-  async function processar() {
-    if (!arquivo) return;
-    preparando = true;
-    avisoFoto = '';
-    try {
-      const f = await prepararFoto(arquivo, !comFundo);
-      if (fotoNova) URL.revokeObjectURL(fotoNova.url);
-      fotoNova = { blob: f.blob, url: URL.createObjectURL(f.blob), semFundo: f.semFundo };
-      tirarFoto = false;
-      if (!comFundo && !f.semFundo) avisoFoto = 'O fundo dessa foto não é liso, então ficou como está. Foto de loja, com fundo branco, sai recortada.';
-    } catch (e) {
-      avisoFoto = e instanceof Error ? e.message : 'Não deu para usar essa foto.';
-    } finally {
-      preparando = false;
+  /** O que a página da loja trouxe: completa o que dá, sem apagar o nome que vocês deram. */
+  async function lido(p: ProdutoDoLink, foto: Blob | null): Promise<string[]> {
+    const feito: string[] = [];
+    if (p.nome && !nome.trim()) { nome = p.nome; feito.push('nome'); }
+    if (p.preco_centavos) { estimado = p.preco_centavos; feito.push('preço'); }
+    if (p.largura_cm || p.altura_cm || p.profundidade_cm) {
+      largura = p.largura_cm ?? largura;
+      altura = p.altura_cm ?? altura;
+      profundidade = p.profundidade_cm ?? profundidade;
+      feito.push('medidas');
     }
+    link = p.link;
+    if (foto) {
+      await campoFoto.receber(foto);
+      feito.push('foto');
+    }
+    return feito;
   }
 
-  function escolher(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    arquivo = input.files?.[0] ?? null;
-    input.value = '';
-    comFundo = false;
-    processar();
-  }
+  // Provador: as opções deste item. Abrir uma esconde o formulário do item
+  // (sem perder o que já foi digitado nele).
+  let abertaOpcao = $state<Opcao | 'nova' | null>(null);
+  const opcoesDoItem = $derived(base ? estado.opcoesDo(base.id) : []);
+  const itemAtual = $derived(base ? estado.itens.find((i) => i.id === base.id) ?? base : undefined);
+  const ativa = $derived(itemAtual?.opcao_ativa ?? null);
 
-  function alternarFundo() {
-    comFundo = !comFundo;
-    processar();
-  }
-
-  function removerFoto() {
-    if (fotoNova) URL.revokeObjectURL(fotoNova.url);
-    fotoNova = null;
-    arquivo = null;
-    tirarFoto = !!base?.foto;
-    avisoFoto = '';
-  }
+  // Lugar dele na maquete: o espaço desenhado, para comparar com a medida.
+  const espaco = $derived.by(() => {
+    const c = comodoId === null ? undefined : estado.comodo(comodoId);
+    const a = area(c?.area);
+    const p = a && nome.trim() ? pecaDoItem(a, nome) : undefined;
+    if (!p || p.fixa) return null;
+    const e = espacoDaPeca(p);
+    const larg = Math.round(e.largura * 100), fundo = Math.round(e.fundo * 100);
+    const maior = !!((largura && largura > larg + 1) || (profundidade && profundidade > fundo + 1));
+    return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior };
+  });
 
   const cm = (v: number | null) => (v === null || Number.isNaN(v) ? null : Math.round(v));
   let salvando = $state(false);
@@ -113,7 +111,7 @@
     try {
       let item = base ? await api.editarItem(base.id, dados) : await api.criarItem({ ...dados, chave });
       estado.guardar(item);
-      if (fotoNova) item = await api.salvarFoto(item.id, fotoNova.blob);
+      if (fotoNova) item = await api.salvarFoto(item.id, fotoNova);
       else if (tirarFoto) item = await api.apagarFoto(item.id);
       estado.guardar(item);
       estado.avisar(base ? 'Item salvo.' : `“${item.nome}” entrou na lista.`);
@@ -150,41 +148,19 @@
     new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
 </script>
 
-<form onsubmit={salvar} novalidate>
+{#if abertaOpcao && itemAtual}
+  {#key abertaOpcao}
+    <FormOpcao item={itemAtual} editar={abertaOpcao === 'nova' ? undefined : abertaOpcao} voltar={() => (abertaOpcao = null)} />
+  {/key}
+{/if}
+
+<form onsubmit={salvar} novalidate hidden={!!abertaOpcao}>
   <label class="campo">
     <span>Nome</span>
     <input class="entrada" bind:value={nome} maxlength="120" placeholder="Ex.: Jogo de talheres 24 peças" autocomplete="off" />
   </label>
 
-  <section class="foto">
-    <div class="moldura" class:vazia={!fotoAtual}>
-      {#if fotoAtual}
-        <img src={fotoAtual} alt="Foto de {nome || 'item'}" />
-      {:else}
-        <ImagePlus size={28} />
-      {/if}
-      {#if preparando}<span class="processando">Recortando…</span>{/if}
-    </div>
-    <div class="acoes-foto">
-      <strong>Foto do produto</strong>
-      <small>Aparece na lista e, no tamanho de verdade, dentro da maquete.</small>
-      <div class="botoes-foto">
-        <label class="botao secundario pequeno">
-          <ImagePlus size={16} /> {fotoAtual ? 'Trocar' : 'Escolher foto'}
-          <input type="file" accept="image/*" onchange={escolher} hidden />
-        </label>
-        {#if fotoNova}
-          <button type="button" class="botao secundario pequeno" onclick={alternarFundo} disabled={preparando} aria-pressed={!comFundo}>
-            <Eraser size={16} /> {comFundo ? 'Tirar o fundo' : 'Manter o fundo'}
-          </button>
-        {/if}
-        {#if fotoAtual}
-          <button type="button" class="link" onclick={removerFoto}>Remover</button>
-        {/if}
-      </div>
-      {#if avisoFoto}<small class="aviso-foto">{avisoFoto}</small>{/if}
-    </div>
-  </section>
+  <CampoFoto bind:this={campoFoto} atual={base ? enderecoFoto(base) : null} bind:nova={fotoNova} bind:tirar={tirarFoto} {nome} />
 
   <fieldset>
     <legend>Cômodo</legend>
@@ -226,20 +202,53 @@
       dica={totalEstimado !== null ? `Total: ${formatar(totalEstimado)}` : ''} />
   </div>
 
-  <fieldset class="medidas">
-    <legend><Ruler size={14} /> Tamanho real (cm) <small>opcional · é o tamanho na maquete</small></legend>
-    <div class="tres-medidas">
-      <label><span>Largura</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="600" bind:value={largura} placeholder="—" /></label>
-      <label><span>Altura</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="300" bind:value={altura} placeholder="—" /></label>
-      <label><span>Profund.</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="600" bind:value={profundidade} placeholder="—" /></label>
-    </div>
-  </fieldset>
+  <CampoMedidas bind:largura bind:altura bind:profundidade>
+    {#if espaco}
+      <small class="espaco" class:maior={espaco.maior}>
+        {#if espaco.maior}
+          Maior que o espaço desenhado para o {espaco.nome} ({espaco.larg} × {espaco.fundo} cm, largura × fundo). Vejam na maquete se bate em algo; a planta é aproximada, então meçam antes de comprar.
+        {:else}
+          Na maquete, vai no lugar do {espaco.nome}: espaço desenhado de {espaco.larg} × {espaco.fundo} cm (largura × fundo).
+        {/if}
+      </small>
+    {/if}
+  </CampoMedidas>
 
-  <label class="campo">
-    <span>Link da loja</span>
-    <input class="entrada" type="url" inputmode="url" bind:value={link} placeholder="Cole o link do produto" autocomplete="off" aria-invalid={linkRuim} />
-    {#if linkRuim}<small class="ruim">Esse link não parece um endereço de site.</small>{/if}
-  </label>
+  <CampoLink bind:link aoLer={lido} />
+
+  {#if base}
+    <section class="provador">
+      <header>
+        <h3><Shapes size={16} /> Opções para comparar</h3>
+        <small>Guardem os candidatos (até 10) e provem cada um na maquete.</small>
+      </header>
+      {#if opcoesDoItem.length}
+        <ul>
+          {#each opcoesDoItem as o (o.id)}
+            {@const foto = enderecoFotoOpcao(o)}
+            <li>
+              <button type="button" onclick={() => (abertaOpcao = o)}>
+                <span class="mini">{#if foto}<img src={foto} alt="" />{/if}</span>
+                <span class="o-nome">
+                  {o.nome}
+                  <small class="num">
+                    {o.preco_centavos ? formatar(o.preco_centavos) : 'sem preço'}{#if o.largura_cm || o.profundidade_cm}{` · ${o.largura_cm ?? '—'} × ${o.profundidade_cm ?? '—'} cm`}{/if}
+                  </small>
+                </span>
+                {#if ativa === o.id}<span class="na-maquete"><Eye size={14} /> na maquete</span>{/if}
+                <ChevronRight size={16} />
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <button type="button" class="botao secundario" onclick={() => (abertaOpcao = 'nova')} disabled={opcoesDoItem.length >= 10}>
+        <Plus size={16} /> Nova opção
+      </button>
+    </section>
+  {:else}
+    <p class="sem-opcoes">Depois de salvar, dá para guardar outras opções deste item e provar cada uma na maquete.</p>
+  {/if}
 
   <label class="campo">
     <span>Observação</span>
@@ -270,6 +279,7 @@
 
 <style>
   form { display: grid; gap: var(--esp-4); }
+  form[hidden] { display: none; }
   fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
   legend { font-size: var(--fs-200); color: var(--texto-2); font-weight: var(--fw-medium); padding: 0; margin-bottom: 6px; }
   .opcoes { display: flex; flex-wrap: wrap; gap: var(--esp-2); }
@@ -303,35 +313,24 @@
   .comprado { display: grid; gap: var(--esp-3); padding: var(--esp-4); border-radius: var(--r-2); background: var(--verde-suave); }
   .comprado p { color: var(--verde); }
 
-  .ruim, .erro { font-size: var(--fs-200); color: var(--vermelho); }
+  .erro { font-size: var(--fs-200); color: var(--vermelho); }
   .erro { padding: var(--esp-3); border-radius: var(--r-1); background: var(--vermelho-suave); }
-  .foto { display: flex; gap: var(--esp-3); align-items: center; }
-  .moldura {
-    position: relative;
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 92px;
-    height: 92px;
-    border-radius: var(--r-2);
-    border: 1px solid var(--borda);
-    /* Xadrez claro: mostra onde a foto ficou transparente. */
-    background: repeating-conic-gradient(#f2efe8 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
-    color: var(--texto-3);
-    overflow: hidden;
+  .espaco { font-size: var(--fs-100); color: var(--texto-3); }
+  .espaco.maior { color: var(--vermelho); }
+  .sem-opcoes { font-size: var(--fs-100); color: var(--texto-3); }
+  .provador { display: grid; gap: var(--esp-2); padding: var(--esp-3); border-radius: var(--r-2); border: 1px solid var(--borda); background: var(--superficie-2); }
+  .provador h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); color: var(--marinho-forte); }
+  .provador header small { font-size: var(--fs-100); color: var(--texto-3); }
+  .provador ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .provador li button {
+    display: flex; align-items: center; gap: var(--esp-3); width: 100%; min-height: 52px; padding: 6px var(--esp-2);
+    border: 1px solid var(--borda); border-radius: var(--r-1); background: var(--superficie); text-align: left; color: var(--texto);
   }
-  .moldura.vazia { border-style: dashed; background: var(--superficie-2); }
-  .moldura img { width: 100%; height: 100%; object-fit: contain; }
-  .processando { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(255 255 255 / 0.85); font-size: var(--fs-100); color: var(--marinho); }
-  .acoes-foto { display: grid; gap: 4px; min-width: 0; }
-  .acoes-foto small { font-size: var(--fs-100); color: var(--texto-3); }
-  .acoes-foto .aviso-foto { color: var(--dourado-texto); }
-  .botoes-foto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--esp-2); margin-top: 4px; }
-  .pequeno { min-height: 36px; padding: 0 var(--esp-3); font-size: var(--fs-200); cursor: pointer; }
-  .medidas legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .medidas legend small { font-weight: var(--fw-normal); color: var(--texto-3); font-size: var(--fs-100); }
-  .tres-medidas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--esp-2); }
-  .tres-medidas label { display: grid; gap: 4px; font-size: var(--fs-100); color: var(--texto-3); }
-  .tres-medidas input { min-width: 0; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+  .mini { flex: none; width: 40px; height: 40px; border-radius: 8px; background: var(--superficie-2); overflow: hidden; }
+  .mini img { width: 100%; height: 100%; object-fit: contain; }
+  .o-nome { flex: 1; min-width: 0; display: grid; font-size: var(--fs-200); font-weight: var(--fw-medium); }
+  .o-nome small { font-size: var(--fs-100); color: var(--texto-3); font-weight: var(--fw-normal); }
+  .na-maquete { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-100); color: var(--dourado-texto); font-weight: var(--fw-semi); white-space: nowrap; }
+  .provador > .botao { justify-self: start; min-height: 40px; }
   .acoes { display: grid; gap: var(--esp-2); margin-top: var(--esp-2); }
 </style>
