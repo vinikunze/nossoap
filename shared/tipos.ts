@@ -35,4 +35,21 @@ export interface Item {
   comprado: number;
   comprado_em: string | null;
   criado_em: string;
+  /** Medidas reais do produto, em centímetros (null = não informada). */
+  largura_cm: number | null;
+  altura_cm: number | null;
+  profundidade_cm: number | null;
+  /** Versão da foto (data da última troca) ou null se não tem foto. */
+  foto: string | null;
+}
+
+/** Posição de um móvel ou item arrastado na maquete. */
+export interface Layout {
+  chave: string;
+  area: string;
+  /** Centro, em metros da planta. */
+  x: number;
+  z: number;
+  /** Quartos de volta (0 a 3). */
+  rot: number;
 }

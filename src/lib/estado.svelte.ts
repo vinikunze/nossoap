@@ -1,7 +1,7 @@
 // Estado compartilhado entre as telas. A lista inteira fica na memória:
 // cada mudança atualiza aqui na hora, sem recarregar tudo do servidor.
 
-import type { Comodo, Item } from '../../shared/tipos';
+import type { Comodo, Item, Layout } from '../../shared/tipos';
 import { api } from './api';
 
 class Estado {
@@ -10,6 +10,8 @@ class Estado {
   porSenha = $state(false);
   comodos = $state<Comodo[]>([]);
   itens = $state<Item[]>([]);
+  /** Móveis que vocês arrastaram na maquete: chave → posição. */
+  layout = $state<Record<string, Layout>>({});
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
@@ -36,6 +38,33 @@ class Estado {
     this.porSenha = eu.porSenha;
     this.comodos = dados.comodos;
     this.itens = dados.itens;
+    this.layout = Object.fromEntries((dados.layout ?? []).map((l) => [l.chave, l]));
+  }
+
+  /** Muda na tela na hora e grava; se o servidor recusar, volta. */
+  async moverMovel(l: Layout) {
+    const antes = this.layout[l.chave];
+    this.layout = { ...this.layout, [l.chave]: l };
+    try {
+      await api.salvarLayout(l);
+    } catch (e) {
+      const { [l.chave]: _, ...resto } = this.layout;
+      this.layout = antes ? { ...resto, [l.chave]: antes } : resto;
+      this.erro(e);
+    }
+  }
+
+  async voltarMovel(chave: string) {
+    const antes = this.layout[chave];
+    if (!antes) return;
+    const { [chave]: _, ...resto } = this.layout;
+    this.layout = resto;
+    try {
+      await api.apagarLayout(chave);
+    } catch (e) {
+      this.layout = { ...this.layout, [chave]: antes };
+      this.erro(e);
+    }
   }
 
   /** Põe o item novo ou atualizado na lista. */
@@ -47,6 +76,8 @@ class Estado {
 
   tirar(id: number) {
     this.itens = this.itens.filter((x) => x.id !== id);
+    const { [`item:${id}`]: _, ...resto } = this.layout;
+    this.layout = resto;
   }
 
   guardarComodo(c: Comodo) {

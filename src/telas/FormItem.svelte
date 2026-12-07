@@ -2,13 +2,15 @@
   // Cadastrar ou editar um item. Só nome e cômodo são obrigatórios: o resto
   // dá para completar depois, quando pesquisarem preço.
   import { untrack } from 'svelte';
-  import { Minus, Plus, Trash, Undo2 } from '@lucide/svelte';
+  import { onDestroy } from 'svelte';
+  import { Minus, Plus, Trash, Undo2, ImagePlus, Ruler, Eraser } from '@lucide/svelte';
   import type { Item, Prioridade } from '../../shared/tipos';
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
   import { estado } from '../lib/estado.svelte';
-  import { api, novaChave } from '../lib/api';
+  import { api, novaChave, enderecoFoto } from '../lib/api';
+  import { prepararFoto } from '../lib/imagem';
   import CampoValor from '../lib/CampoValor.svelte';
   import Icone from '../lib/Icone.svelte';
 
@@ -25,6 +27,60 @@
   let pago = $state<number | null>(base?.pago_centavos ?? null);
   let link = $state(base?.link ?? '');
   let obs = $state(base?.obs ?? '');
+  // Tamanho real, em cm: é o tamanho que o produto ganha na maquete.
+  let largura = $state<number | null>(base?.largura_cm ?? null);
+  let altura = $state<number | null>(base?.altura_cm ?? null);
+  let profundidade = $state<number | null>(base?.profundidade_cm ?? null);
+
+  // Foto: escolhida aqui, enviada só ao salvar. 'tirar' = apagar a que existe.
+  let arquivo: File | null = null;
+  let fotoNova = $state<{ blob: Blob; url: string; semFundo: boolean } | null>(null);
+  let tirarFoto = $state(false);
+  let comFundo = $state(false);
+  let preparando = $state(false);
+  let avisoFoto = $state('');
+  const fotoAtual = $derived(fotoNova?.url ?? (tirarFoto || !base ? null : enderecoFoto(base)));
+  onDestroy(() => fotoNova && URL.revokeObjectURL(fotoNova.url));
+
+  async function processar() {
+    if (!arquivo) return;
+    preparando = true;
+    avisoFoto = '';
+    try {
+      const f = await prepararFoto(arquivo, !comFundo);
+      if (fotoNova) URL.revokeObjectURL(fotoNova.url);
+      fotoNova = { blob: f.blob, url: URL.createObjectURL(f.blob), semFundo: f.semFundo };
+      tirarFoto = false;
+      if (!comFundo && !f.semFundo) avisoFoto = 'O fundo dessa foto não é liso, então ficou como está. Foto de loja, com fundo branco, sai recortada.';
+    } catch (e) {
+      avisoFoto = e instanceof Error ? e.message : 'Não deu para usar essa foto.';
+    } finally {
+      preparando = false;
+    }
+  }
+
+  function escolher(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    arquivo = input.files?.[0] ?? null;
+    input.value = '';
+    comFundo = false;
+    processar();
+  }
+
+  function alternarFundo() {
+    comFundo = !comFundo;
+    processar();
+  }
+
+  function removerFoto() {
+    if (fotoNova) URL.revokeObjectURL(fotoNova.url);
+    fotoNova = null;
+    arquivo = null;
+    tirarFoto = !!base?.foto;
+    avisoFoto = '';
+  }
+
+  const cm = (v: number | null) => (v === null || Number.isNaN(v) ? null : Math.round(v));
   let salvando = $state(false);
   let erro = $state('');
   let confirmarApagar = $state(false);
@@ -50,9 +106,15 @@
       pago_centavos: pago,
       link: link.trim() || null,
       obs: obs.trim() || null,
+      largura_cm: cm(largura),
+      altura_cm: cm(altura),
+      profundidade_cm: cm(profundidade),
     };
     try {
-      const item = base ? await api.editarItem(base.id, dados) : await api.criarItem({ ...dados, chave });
+      let item = base ? await api.editarItem(base.id, dados) : await api.criarItem({ ...dados, chave });
+      estado.guardar(item);
+      if (fotoNova) item = await api.salvarFoto(item.id, fotoNova.blob);
+      else if (tirarFoto) item = await api.apagarFoto(item.id);
       estado.guardar(item);
       estado.avisar(base ? 'Item salvo.' : `“${item.nome}” entrou na lista.`);
       fechar();
@@ -94,6 +156,36 @@
     <input class="entrada" bind:value={nome} maxlength="120" placeholder="Ex.: Jogo de talheres 24 peças" autocomplete="off" />
   </label>
 
+  <section class="foto">
+    <div class="moldura" class:vazia={!fotoAtual}>
+      {#if fotoAtual}
+        <img src={fotoAtual} alt="Foto de {nome || 'item'}" />
+      {:else}
+        <ImagePlus size={28} />
+      {/if}
+      {#if preparando}<span class="processando">Recortando…</span>{/if}
+    </div>
+    <div class="acoes-foto">
+      <strong>Foto do produto</strong>
+      <small>Aparece na lista e, no tamanho de verdade, dentro da maquete.</small>
+      <div class="botoes-foto">
+        <label class="botao secundario pequeno">
+          <ImagePlus size={16} /> {fotoAtual ? 'Trocar' : 'Escolher foto'}
+          <input type="file" accept="image/*" onchange={escolher} hidden />
+        </label>
+        {#if fotoNova}
+          <button type="button" class="botao secundario pequeno" onclick={alternarFundo} disabled={preparando} aria-pressed={!comFundo}>
+            <Eraser size={16} /> {comFundo ? 'Tirar o fundo' : 'Manter o fundo'}
+          </button>
+        {/if}
+        {#if fotoAtual}
+          <button type="button" class="link" onclick={removerFoto}>Remover</button>
+        {/if}
+      </div>
+      {#if avisoFoto}<small class="aviso-foto">{avisoFoto}</small>{/if}
+    </div>
+  </section>
+
   <fieldset>
     <legend>Cômodo</legend>
     <div class="opcoes">
@@ -133,6 +225,15 @@
     <CampoValor bind:valor={estimado} rotulo="Preço estimado (cada)"
       dica={totalEstimado !== null ? `Total: ${formatar(totalEstimado)}` : ''} />
   </div>
+
+  <fieldset class="medidas">
+    <legend><Ruler size={14} /> Tamanho real (cm) <small>opcional · é o tamanho na maquete</small></legend>
+    <div class="tres-medidas">
+      <label><span>Largura</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="600" bind:value={largura} placeholder="—" /></label>
+      <label><span>Altura</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="300" bind:value={altura} placeholder="—" /></label>
+      <label><span>Profund.</span><input class="entrada num" type="number" inputmode="numeric" min="1" max="600" bind:value={profundidade} placeholder="—" /></label>
+    </div>
+  </fieldset>
 
   <label class="campo">
     <span>Link da loja</span>
@@ -204,5 +305,33 @@
 
   .ruim, .erro { font-size: var(--fs-200); color: var(--vermelho); }
   .erro { padding: var(--esp-3); border-radius: var(--r-1); background: var(--vermelho-suave); }
+  .foto { display: flex; gap: var(--esp-3); align-items: center; }
+  .moldura {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 92px;
+    height: 92px;
+    border-radius: var(--r-2);
+    border: 1px solid var(--borda);
+    /* Xadrez claro: mostra onde a foto ficou transparente. */
+    background: repeating-conic-gradient(#f2efe8 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
+    color: var(--texto-3);
+    overflow: hidden;
+  }
+  .moldura.vazia { border-style: dashed; background: var(--superficie-2); }
+  .moldura img { width: 100%; height: 100%; object-fit: contain; }
+  .processando { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(255 255 255 / 0.85); font-size: var(--fs-100); color: var(--marinho); }
+  .acoes-foto { display: grid; gap: 4px; min-width: 0; }
+  .acoes-foto small { font-size: var(--fs-100); color: var(--texto-3); }
+  .acoes-foto .aviso-foto { color: var(--dourado-texto); }
+  .botoes-foto { display: flex; flex-wrap: wrap; align-items: center; gap: var(--esp-2); margin-top: 4px; }
+  .pequeno { min-height: 36px; padding: 0 var(--esp-3); font-size: var(--fs-200); cursor: pointer; }
+  .medidas legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .medidas legend small { font-weight: var(--fw-normal); color: var(--texto-3); font-size: var(--fs-100); }
+  .tres-medidas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--esp-2); }
+  .tres-medidas label { display: grid; gap: 4px; font-size: var(--fs-100); color: var(--texto-3); }
+  .tres-medidas input { min-width: 0; text-align: center; -moz-appearance: textfield; appearance: textfield; }
   .acoes { display: grid; gap: var(--esp-2); margin-top: var(--esp-2); }
 </style>

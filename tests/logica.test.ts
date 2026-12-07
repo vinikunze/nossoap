@@ -10,7 +10,8 @@ function item(p: Partial<Item> = {}): Item {
   n++;
   return {
     id: n, comodo_id: 1, nome: `Item ${n}`, quantidade: 1, prioridade: 'logo', estimado_centavos: null,
-    pago_centavos: null, link: null, obs: null, comprado: 0, comprado_em: null, criado_em: '2026-11-08T00:00:00Z', ...p,
+    pago_centavos: null, link: null, obs: null, comprado: 0, comprado_em: null, criado_em: '2026-11-08T00:00:00Z',
+    largura_cm: null, altura_cm: null, profundidade_cm: null, foto: null, ...p,
   };
 }
 const comprado = (p: Partial<Item> = {}) => item({ comprado: 1, comprado_em: '2026-11-08T12:00:00Z', ...p });
@@ -263,5 +264,57 @@ describe('planta', () => {
       }
       if (a.moduloPadrao) expect(a.modulos?.some((m) => m.id === a.moduloPadrao), a.id).toBe(true);
     }
+  });
+});
+
+import { pecaMovel, pecaNoLugar, prenderNaArea, girarFrente, vaiNoChao, lugarPadrao, type Area } from '../shared/planta';
+
+describe('arrumar a maquete', () => {
+  const sala = AREAS.find((a) => a.id === 'sala') as Area;
+  const cozinha = AREAS.find((a) => a.id === 'cozinha') as Area;
+
+  it('fixas, penduradas e no alto não saem do lugar', () => {
+    const p = (id: string) => [...cozinha.pecas, ...sala.pecas].find((x) => x.id === id)!;
+    expect(pecaMovel(p('geladeira'))).toBe(true);
+    expect(pecaMovel(p('cuba'))).toBe(false); // fixa
+    expect(pecaMovel(p('microondas'))).toBe(false); // no alto
+    expect(sala.pecas.filter(pecaMovel).length).toBeGreaterThan(2);
+  });
+
+  it('girar dá a volta completa em quatro passos', () => {
+    expect(girarFrente('z+', 1)).toBe('x+');
+    expect(girarFrente('x-', 1)).toBe('z+');
+    expect(girarFrente('z-', 4)).toBe('z-');
+  });
+
+  it('o móvel nunca sai do cômodo', () => {
+    const r = sala.ret;
+    const [x, z] = prenderNaArea(sala, -50, 99, 1, 0.6);
+    expect(x).toBeCloseTo(r.x + 0.5);
+    expect(z).toBeCloseTo(r.z + r.d - 0.3);
+    // Maior que o cômodo: fica no meio.
+    expect(prenderNaArea(sala, 0, 0, 99, 0.2)[0]).toBeCloseTo(r.x + r.w / 2);
+  });
+
+  it('girar 90° troca largura e fundo e mantém o meio', () => {
+    const sofa = sala.pecas.find((p) => p.modelo === 'sofa')!;
+    const cx = sala.ret.x + sala.ret.w / 2, cz = sala.ret.z + sala.ret.d / 2;
+    const n = pecaNoLugar(sala, sofa, { x: cx, z: cz, rot: 1 });
+    expect(n.ret.w).toBeCloseTo(sofa.ret.d);
+    expect(n.ret.d).toBeCloseTo(sofa.ret.w);
+    expect(n.ret.x + n.ret.w / 2).toBeCloseTo(cx);
+    expect(n.frente).toBe(girarFrente(sofa.frente ?? 'z+', 1));
+    expect(pecaNoLugar(sala, sofa)).toBe(sofa); // sem posição gravada: o da planta
+  });
+
+  it('item com foto grande fica no chão; pequeno vai para o apoio', () => {
+    const base = { foto: '2026-12-07T00:00:00Z', largura_cm: null, altura_cm: null, profundidade_cm: null };
+    expect(vaiNoChao(item({ ...base, altura_cm: 80 }))).toBe(true);
+    expect(vaiNoChao(item({ ...base, largura_cm: 120 }))).toBe(true);
+    expect(vaiNoChao(item({ ...base, altura_cm: 20 }))).toBe(false);
+    expect(vaiNoChao(item({ altura_cm: 80 }))).toBe(false); // sem foto
+    const [x, z] = lugarPadrao(sala, 3);
+    expect(x).toBeGreaterThan(sala.ret.x);
+    expect(z).toBeLessThan(sala.ret.z + sala.ret.d);
   });
 });

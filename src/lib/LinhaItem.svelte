@@ -7,6 +7,7 @@
   import { estimadoTotal } from '../../shared/resumo';
   import { dominio } from '../../shared/texto';
   import { estado } from './estado.svelte';
+  import { enderecoFoto } from './api';
   import Valor from './Valor.svelte';
 
   let { item, mostrarComodo = false }: { item: Item; mostrarComodo?: boolean } = $props();
@@ -30,6 +31,7 @@
     <span class="circulo">{#if item.comprado}<Check size={16} strokeWidth={3} />{/if}</span>
   </button>
   <button class="corpo" onclick={() => (estado.gaveta = { tipo: 'editar', item })}>
+    {#if item.foto}<img class="miniatura" src={enderecoFoto(item)} alt="" loading="lazy" />{/if}
     <span class="nome">
       {#if item.quantidade > 1}<span class="qtd num">{item.quantidade}×</span>{/if}
       {item.nome}
@@ -97,6 +99,10 @@
     background: none;
     text-align: left;
   }
+  /* Com foto: a miniatura à esquerda, nome e detalhes ao lado. */
+  .corpo:has(.miniatura) { grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--esp-3); align-items: center; }
+  .miniatura { grid-row: span 2; width: 40px; height: 40px; object-fit: contain; border-radius: 8px; background: var(--superficie-2); }
+  .feito .miniatura { opacity: 0.6; }
   .nome { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .feito .nome { color: var(--texto-3); text-decoration: line-through; text-decoration-color: var(--texto-3); }
   .qtd { color: var(--dourado-texto); font-weight: var(--fw-bold); margin-right: 2px; }

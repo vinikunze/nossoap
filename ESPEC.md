@@ -112,6 +112,30 @@ redesenhada em metros em `shared/planta.ts`.
     armário de diversos). Regras e testes em `shared/planta.ts`.
   - **Móvel fora da lista** aparece como decoração, em branco de maquete, para
     o apartamento não ficar vazio.
+- **Maquete personalizável (pedido do Vini, 07/12/2026)**:
+  - **Arrumar**: dentro de um cômodo, o botão "Arrumar" deixa arrastar os
+    móveis soltos (sofá, mesa, cama, geladeira…) e girar de 90 em 90 graus.
+    O que é planejado, fixo ou preso na parede (armários, pia, TV, quadro)
+    não se mexe. O móvel nunca sai do cômodo. A posição fica no banco
+    (tabela `layout`), igual para os dois; "Lugar original" volta ao da
+    planta. Arrastar o chão continua girando a câmera.
+  - **Sair da gaveta**: com um armário ou gaveta aberto, aparece um botão
+    "Fechar …" em cima da maquete; tocar no chão ou apertar Esc também
+    fecha, e a câmera volta para onde estava antes de abrir.
+  - **Foto do produto**: no cadastro do item dá para escolher uma foto. O
+    aparelho diminui a foto e tira o fundo liso (foto de loja, fundo branco)
+    antes de enviar; foto com fundo de ambiente fica como está, e o app avisa.
+    Na maquete, a foto vira um recorte em pé, no **tamanho real** (largura,
+    altura e profundidade em cm, opcionais), virado sempre para a câmera,
+    com a sombra e a pegada no chão. Na lista, aparece em miniatura.
+  - Por que recorte e não modelo 3D: transformar uma foto em objeto 3D de
+    verdade pede um serviço de IA pago. O recorte é grátis e funciona
+    offline no aparelho.
+  - Onde a foto aparece: no lugar da peça (o sofá da foto substitui o
+    desenhado), dentro do armário ou gaveta, no apoio do cômodo ou, se o item
+    for grande (40 cm de altura ou 60 de largura) e não tiver lugar na
+    planta, de pé no chão, e aí também dá para arrastar.
+  - Foto fica no D1 (até 1 MB, em base64), sem precisar do R2.
 - O Three.js só é baixado quando a maquete aparece (145 KB comprimido); a
   lista sozinha tem 40 KB.
 
@@ -171,8 +195,6 @@ no app de finanças.
 
 - Integração com o app de finanças (lançar o gasto lá ao marcar comprado).
   Os apps ficam separados; dá para ligar depois.
-- Foto do produto (precisaria do R2, que tem 10 GB grátis).
-- Arrastar móveis na maquete para mudar de lugar (o lugar de cada móvel é fixo).
 - Comparar várias lojas para o mesmo item.
 - Marcar presentes recebidos (chá de casa nova).
 - Inspirações / itens "em dúvida".

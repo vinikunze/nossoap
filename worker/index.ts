@@ -10,7 +10,7 @@ import { linkValido } from '../shared/texto';
 import {
   conferirSenha, falhasRecentes, bloqueado, registrarFalha, limparFalhas, abrirSessao, usuarioDaSessao, fecharSessao,
 } from './acesso';
-import { AREAS } from '../shared/planta';
+import { AREAS, LARGURA, FUNDO } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
 
 interface Env {
@@ -25,7 +25,8 @@ interface AccessCtx {
 const PRIORIDADES: Prioridade[] = ['essencial', 'logo', 'um_dia'];
 
 const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centavos, pago_centavos,
-  link, obs, comprado, comprado_em, criado_em`;
+  link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm,
+  (SELECT atualizado_em FROM fotos f WHERE f.item_id = itens.id) AS foto`;
 
 class Erro extends Error {
   constructor(public status: number, message: string, public codigo?: string) {
@@ -90,6 +91,13 @@ function prioridade(v: unknown): Prioridade {
   return v as Prioridade;
 }
 
+/** Medida em centímetros inteiros, opcional. */
+function cm(v: unknown, campo: string, max: number): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > max) throw new Erro(400, `${campo}: de 1 a ${max} cm.`);
+  return v;
+}
+
 function link(v: unknown): string | null {
   const t = textoOpcional(v, 'Link', 2000);
   if (t === null) return null;
@@ -145,8 +153,9 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
   if (ja) return json(ja);
 
   const novo = await env.DB.prepare(
-    `INSERT INTO itens (chave, comodo_id, nome, quantidade, prioridade, estimado_centavos, link, obs, criado_por)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${CAMPOS_ITEM}`,
+    `INSERT INTO itens (chave, comodo_id, nome, quantidade, prioridade, estimado_centavos, link, obs, criado_por,
+       largura_cm, altura_cm, profundidade_cm)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(
     chave,
     await comodoAtivo(env, b.comodo_id),
@@ -157,8 +166,11 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
     link(b.link),
     textoOpcional(b.obs, 'Observação', 500),
     email,
-  ).first();
-  return json(novo, 201);
+    cm(b.largura_cm, 'Largura', 600),
+    cm(b.altura_cm, 'Altura', 300),
+    cm(b.profundidade_cm, 'Profundidade', 600),
+  ).first<{ id: number }>();
+  return json(await lerItem(env, novo!.id), 201);
 }
 
 async function editarItem(env: Env, req: Request, itemId: number): Promise<Response> {
@@ -170,8 +182,8 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
   const comodo = b.comodo_id === atual.comodo_id ? atual.comodo_id : await comodoAtivo(env, b.comodo_id);
   const item = await env.DB.prepare(
     `UPDATE itens SET comodo_id = ?, nome = ?, quantidade = ?, prioridade = ?, estimado_centavos = ?,
-       pago_centavos = ?, link = ?, obs = ?, atualizado_em = ?
-     WHERE id = ? RETURNING ${CAMPOS_ITEM}`,
+       pago_centavos = ?, link = ?, obs = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, atualizado_em = ?
+     WHERE id = ? RETURNING id`,
   ).bind(
     comodo,
     texto(b.nome, 'o nome', 120),
@@ -182,29 +194,87 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
     atual.comprado ? centavosOpcional(b.pago_centavos, true) : null,
     link(b.link),
     textoOpcional(b.obs, 'Observação', 500),
+    cm(b.largura_cm, 'Largura', 600),
+    cm(b.altura_cm, 'Altura', 300),
+    cm(b.profundidade_cm, 'Profundidade', 600),
     agora(),
     itemId,
-  ).first();
-  return json(item);
+  ).first<{ id: number }>();
+  return json(await lerItem(env, item!.id));
 }
 
 async function comprar(env: Env, req: Request, email: string, itemId: number): Promise<Response> {
   const b = await corpo(req);
   const item = await env.DB.prepare(
     `UPDATE itens SET comprado = 1, comprado_em = ?, comprado_por = ?, pago_centavos = ?, atualizado_em = ?
-     WHERE id = ? RETURNING ${CAMPOS_ITEM}`,
-  ).bind(agora(), email, centavosOpcional(b.pago_centavos, true), agora(), itemId).first();
+     WHERE id = ? RETURNING id`,
+  ).bind(agora(), email, centavosOpcional(b.pago_centavos, true), agora(), itemId).first<{ id: number }>();
   if (!item) throw new Erro(404, 'Item não encontrado.');
-  return json(item);
+  return json(await lerItem(env, item.id));
 }
 
 async function desfazerCompra(env: Env, itemId: number): Promise<Response> {
   const item = await env.DB.prepare(
     `UPDATE itens SET comprado = 0, comprado_em = NULL, comprado_por = NULL, pago_centavos = NULL, atualizado_em = ?
-     WHERE id = ? RETURNING ${CAMPOS_ITEM}`,
-  ).bind(agora(), itemId).first();
+     WHERE id = ? RETURNING id`,
+  ).bind(agora(), itemId).first<{ id: number }>();
   if (!item) throw new Erro(404, 'Item não encontrado.');
-  return json(item);
+  return json(await lerItem(env, item.id));
+}
+
+// ---------- fotos ----------
+
+const TIPOS_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
+const MAX_FOTO = 1_000_000;
+
+async function salvarFoto(env: Env, req: Request, itemId: number): Promise<Response> {
+  const tipo = (req.headers.get('content-type') ?? '').split(';')[0].trim();
+  if (!TIPOS_FOTO.includes(tipo)) throw new Erro(400, 'A foto tem que ser WebP, PNG ou JPEG.');
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.length === 0) throw new Erro(400, 'Foto vazia.');
+  if (bytes.length > MAX_FOTO) throw new Erro(413, 'Foto grande demais (máximo 1 MB).');
+  await lerItem(env, itemId);
+  // base64 em pedaços: String.fromCharCode com um array enorme estoura a pilha.
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  await env.DB.prepare(
+    `INSERT INTO fotos (item_id, tipo, dados, atualizado_em) VALUES (?, ?, ?, ?)
+     ON CONFLICT (item_id) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em`,
+  ).bind(itemId, tipo, btoa(bin), agora()).run();
+  return json(await lerItem(env, itemId));
+}
+
+async function verFoto(env: Env, itemId: number): Promise<Response> {
+  const f = await env.DB.prepare('SELECT tipo, dados FROM fotos WHERE item_id = ?').bind(itemId).first<{ tipo: string; dados: string }>();
+  if (!f) throw new Erro(404, 'Sem foto.');
+  const bin = atob(f.dados);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  // O endereço leva a versão (?v=): a mesma foto pode ficar guardada no aparelho.
+  return new Response(bytes, { headers: { 'content-type': f.tipo, 'cache-control': 'private, max-age=31536000, immutable' } });
+}
+
+// ---------- posição dos móveis na maquete ----------
+
+const CHAVE_LAYOUT = /^(peca:[a-z0-9_]{1,20}:[a-z0-9_]{1,30}|item:\d{1,9})$/;
+
+async function salvarLayout(env: Env, req: Request): Promise<Response> {
+  const b = await corpo(req);
+  if (typeof b.chave !== 'string' || !CHAVE_LAYOUT.test(b.chave)) throw new Erro(400, 'Móvel inválido.');
+  if (typeof b.area !== 'string' || !AREAS.some((a) => a.id === b.area)) throw new Erro(400, 'Cômodo inválido.');
+  const num = (v: unknown, max: number) => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > max) throw new Erro(400, 'Posição inválida.');
+    return Math.round(v * 1000) / 1000;
+  };
+  const rot = b.rot ?? 0;
+  if (!Number.isInteger(rot) || (rot as number) < 0 || (rot as number) > 3) throw new Erro(400, 'Rotação inválida.');
+  const l = await env.DB.prepare(
+    `INSERT INTO layout (chave, area, x, z, rot, atualizado_em) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (chave) DO UPDATE SET area = excluded.area, x = excluded.x, z = excluded.z, rot = excluded.rot,
+       atualizado_em = excluded.atualizado_em
+     RETURNING chave, area, x, z, rot`,
+  ).bind(b.chave, b.area, num(b.x, LARGURA), num(b.z, FUNDO), rot, agora()).first();
+  return json(l);
 }
 
 // ---------- cômodos ----------
@@ -318,11 +388,12 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
-    const [comodos, itens] = await env.DB.batch([
+    const [comodos, itens, layout] = await env.DB.batch([
       env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos ORDER BY ordem, nome`),
       env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens ORDER BY id LIMIT 5000`),
+      env.DB.prepare('SELECT chave, area, x, z, rot FROM layout'),
     ]);
-    return json({ comodos: comodos.results, itens: itens.results });
+    return json({ comodos: comodos.results, itens: itens.results, layout: layout.results });
   }
 
   if (recurso === 'itens') {
@@ -330,11 +401,33 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
     if (param && !acao && m === 'GET') return json(await lerItem(env, id(param)));
     if (param && !acao && m === 'PUT') return editarItem(env, req, id(param));
     if (param && !acao && m === 'DELETE') {
-      await env.DB.prepare('DELETE FROM itens WHERE id = ?').bind(id(param)).run();
+      const iid = id(param);
+      // A foto sai junto (ON DELETE CASCADE); a posição na maquete, aqui.
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM itens WHERE id = ?').bind(iid),
+        env.DB.prepare('DELETE FROM layout WHERE chave = ?').bind(`item:${iid}`),
+      ]);
       return json({ ok: true });
     }
     if (param && acao === 'comprar' && m === 'POST') return comprar(env, req, email, id(param));
+    if (param && acao === 'foto' && m === 'PUT') return salvarFoto(env, req, id(param));
+    if (param && acao === 'foto' && m === 'DELETE') {
+      await env.DB.prepare('DELETE FROM fotos WHERE item_id = ?').bind(id(param)).run();
+      return json(await lerItem(env, id(param)));
+    }
     if (param && acao === 'desfazer' && m === 'POST') return desfazerCompra(env, id(param));
+  }
+
+  if (recurso === 'fotos' && param && m === 'GET') return verFoto(env, id(param));
+
+  if (recurso === 'layout') {
+    if (!param && m === 'PUT') return salvarLayout(env, req);
+    if (param && m === 'DELETE') {
+      const chave = decodeURIComponent(param);
+      if (!CHAVE_LAYOUT.test(chave)) throw new Erro(400, 'Móvel inválido.');
+      await env.DB.prepare('DELETE FROM layout WHERE chave = ?').bind(chave).run();
+      return json({ ok: true });
+    }
   }
 
   if (recurso === 'comodos') {

@@ -19,7 +19,7 @@ tudo.
 | `src/` | Telas (Svelte 5). A maquete 3D é `src/lib/planta3d.ts` (Three.js, carregado só quando aparece) |
 | `migrations/` | Estrutura do banco |
 | `tests/` | Testes da lógica (`npm test`) |
-| `scripts/testar-api.mjs` | 33 verificações da API contra o servidor local |
+| `scripts/testar-api.mjs` | 52 verificações da API contra o servidor local |
 
 ## Rodar no computador
 
@@ -100,3 +100,16 @@ MCP, registre também em `d1_migrations`.
   `node scripts/criar-acesso.mjs <usuario> <senha>` e rodar o SQL que ele
   imprime no D1 (trocar a senha derruba as sessões abertas).
 
+- **Arrumar a maquete** (07/12/2026). No modo "Arrumar", o toque num móvel é
+  pego em captura, antes dos controles da câmera; no vazio, ele passa e o
+  arrasto gira a maquete como sempre. Por isso, só nesse modo, a maquete usa
+  `touch-action: none` no celular (a página não rola com o dedo em cima dela;
+  "Pronto" devolve). A posição vai para a tabela `layout`; móvel sem posição
+  gravada fica no lugar desenhado em `shared/planta.ts`.
+- **Foto do produto sem fundo, feita no aparelho** (`src/lib/imagem.ts`): a
+  mediana da borda é a cor do fundo, e um "balde de tinta" a partir da borda
+  apaga o que é parecido. Se a borda não é lisa, não mexe. A foto sai em WebP
+  (PNG no Safari antigo), com no máximo 768 px e 900 KB, e fica no D1 em
+  base64 (`/api/fotos/:id?v=versão`, guardada no aparelho para sempre porque a
+  versão muda a cada troca). Na maquete, vira um recorte em pé que gira para a
+  câmera, no tamanho das medidas do item.
