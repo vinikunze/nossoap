@@ -1350,12 +1350,24 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
   const controles = new OrbitControls(camera, tela);
   // No toque: deslizar para cima/baixo rola a página; para os lados gira a
-  // maquete; dois dedos dão zoom. (Os controles põem 'none', que prendia a
-  // página inteira quando o dedo começava em cima da maquete.)
+  // maquete; dois dedos dão zoom e arrastam. (Os controles põem 'none', que
+  // prendia a página inteira quando o dedo começava em cima da maquete.)
   tela.style.touchAction = 'pan-y';
   controles.enableDamping = true;
   controles.dampingFactor = 0.08;
-  controles.enablePan = false;
+  // Zoom na direção do dedo (ou do mouse), não sempre no centro: aproxima
+  // onde quer olhar. E arrastar (dois dedos; no mouse, botão direito ou
+  // Shift + arrastar) passeia pela maquete, sempre no plano do chão.
+  controles.zoomToCursor = true;
+  controles.enablePan = true;
+  controles.screenSpacePanning = false;
+  controles.panSpeed = 0.9;
+  // Com dois dedos na maquete, a página não rola nem dá zoom: o gesto é dela.
+  // (Com 'pan-y', o navegador poderia tomar o arrasto vertical de dois dedos.)
+  function aoMoverDedos(e: TouchEvent) {
+    if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+  }
+  tela.addEventListener('touchmove', aoMoverDedos, { passive: false });
   // Mais devagar no toque: um arrasto de meia tela gira cerca de 90°.
   controles.rotateSpeed = matchMedia('(pointer: coarse)').matches ? 0.4 : 0.6;
   controles.minPolarAngle = 0.12;
@@ -1364,6 +1376,13 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   const foco = areaFoco?.ret ?? { x: 0, z: 0, w: LARGURA, d: FUNDO };
   const alvo = new THREE.Vector3(foco.x + foco.w / 2 - LARGURA / 2, geral ? 0 : 0.6, foco.z + foco.d / 2 - FUNDO / 2);
   controles.target.copy(alvo);
+  // Passear tem limite: o centro da câmera não sai de perto do cômodo (ou do
+  // apartamento), para ninguém se perder no vazio.
+  controles.cursor.copy(alvo);
+  // No apartamento inteiro, 80% da meia diagonal: dá para centrar a cozinha
+  // ou o quarto, mas o canto não chega ao meio da tela. No cômodo, um pouco
+  // além da parede, para olhar um armário de frente.
+  controles.maxTargetRadius = geral ? Math.hypot(foco.w, foco.d) * 0.4 : Math.hypot(foco.w, foco.d) / 2 + 0.3;
   const POLAR = geral ? 0.72 : 0.95;
   // Tela em pé (celular): a planta, que é comprida, gira 90° para ocupar a altura.
   let azimute = 0;
@@ -1880,6 +1899,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       parado = true;
       tela.removeEventListener('wheel', aoRolar, { capture: true });
       tela.removeEventListener('pointercancel', aoCancelar);
+      tela.removeEventListener('touchmove', aoMoverDedos);
       observador.disconnect();
       controles.dispose();
       tela.removeEventListener('pointermove', aoMover);

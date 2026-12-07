@@ -141,6 +141,13 @@ MCP, registre também em `d1_migrations`.
   de limite (6 MB na foto). No servidor local (`npm run dev`) a busca não
   sai para a internet neste ambiente; o leitor é testado em
   `tests/link.test.ts` com HTML no formato das lojas.
+- **Câmera da maquete** (07/12/2026, pedido do Vini): o zoom vai na direção
+  do dedo ou do mouse (`zoomToCursor`), não sempre no centro, e dá para
+  passear com dois dedos (no mouse, botão direito ou Shift + arrastar), no
+  plano do chão. O passeio tem limite (`cursor` + `maxTargetRadius`) para
+  ninguém se perder no vazio; "Recentrar" volta ao começo. Com dois dedos na
+  maquete, um `touchmove` não passivo impede a página de rolar; um dedo na
+  vertical continua rolando a página, como antes.
 - **Preço sem agendamento** (07/12/2026): o plano gratuito dá 5 crons por
   conta, e passar disso derruba a publicação. A abertura do app (`/api/dados`)
   confere 2 links velhos (mais de 20 h) com `ctx.waitUntil`, depois de
