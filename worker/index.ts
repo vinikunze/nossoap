@@ -12,6 +12,7 @@ import {
 } from './acesso';
 import { AREAS, LARGURA, FUNDO } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
+import { lerProduto, enderecoPublico } from './link';
 
 interface Env {
   DB: D1Database;
@@ -25,8 +26,12 @@ interface AccessCtx {
 const PRIORIDADES: Prioridade[] = ['essencial', 'logo', 'um_dia'];
 
 const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centavos, pago_centavos,
-  link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm,
+  link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm, opcao_ativa,
   (SELECT atualizado_em FROM fotos f WHERE f.item_id = itens.id) AS foto`;
+
+const CAMPOS_OPCAO = `id, item_id, nome, preco_centavos, link, largura_cm, altura_cm, profundidade_cm, obs, criado_em,
+  (SELECT atualizado_em FROM fotos_opcoes f WHERE f.opcao_id = opcoes.id) AS foto`;
+const MAX_OPCOES = 10;
 
 class Erro extends Error {
   constructor(public status: number, message: string, public codigo?: string) {
@@ -223,35 +228,197 @@ async function desfazerCompra(env: Env, itemId: number): Promise<Response> {
 }
 
 // ---------- fotos ----------
+// Do item (tabela fotos) e de cada opção (fotos_opcoes): mesmo formato.
 
 const TIPOS_FOTO = ['image/webp', 'image/png', 'image/jpeg'];
 const MAX_FOTO = 1_000_000;
+const DONO_FOTO = { fotos: 'item_id', fotos_opcoes: 'opcao_id' } as const;
+type TabelaFoto = keyof typeof DONO_FOTO;
 
-async function salvarFoto(env: Env, req: Request, itemId: number): Promise<Response> {
+function base64(bytes: Uint8Array): string {
+  // Em pedaços: String.fromCharCode com um array enorme estoura a pilha.
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function guardarFoto(env: Env, req: Request, tabela: TabelaFoto, dono: number): Promise<void> {
   const tipo = (req.headers.get('content-type') ?? '').split(';')[0].trim();
   if (!TIPOS_FOTO.includes(tipo)) throw new Erro(400, 'A foto tem que ser WebP, PNG ou JPEG.');
   const bytes = new Uint8Array(await req.arrayBuffer());
   if (bytes.length === 0) throw new Erro(400, 'Foto vazia.');
   if (bytes.length > MAX_FOTO) throw new Erro(413, 'Foto grande demais (máximo 1 MB).');
-  await lerItem(env, itemId);
-  // base64 em pedaços: String.fromCharCode com um array enorme estoura a pilha.
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const col = DONO_FOTO[tabela];
   await env.DB.prepare(
-    `INSERT INTO fotos (item_id, tipo, dados, atualizado_em) VALUES (?, ?, ?, ?)
-     ON CONFLICT (item_id) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em`,
-  ).bind(itemId, tipo, btoa(bin), agora()).run();
-  return json(await lerItem(env, itemId));
+    `INSERT INTO ${tabela} (${col}, tipo, dados, atualizado_em) VALUES (?, ?, ?, ?)
+     ON CONFLICT (${col}) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em`,
+  ).bind(dono, tipo, base64(bytes), agora()).run();
 }
 
-async function verFoto(env: Env, itemId: number): Promise<Response> {
-  const f = await env.DB.prepare('SELECT tipo, dados FROM fotos WHERE item_id = ?').bind(itemId).first<{ tipo: string; dados: string }>();
+async function verFoto(env: Env, tabela: TabelaFoto, dono: number): Promise<Response> {
+  const f = await env.DB.prepare(`SELECT tipo, dados FROM ${tabela} WHERE ${DONO_FOTO[tabela]} = ?`).bind(dono)
+    .first<{ tipo: string; dados: string }>();
   if (!f) throw new Erro(404, 'Sem foto.');
   const bin = atob(f.dados);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   // O endereço leva a versão (?v=): a mesma foto pode ficar guardada no aparelho.
   return new Response(bytes, { headers: { 'content-type': f.tipo, 'cache-control': 'private, max-age=31536000, immutable' } });
+}
+
+// ---------- opções (o provador) ----------
+
+async function lerOpcao(env: Env, opcaoId: number) {
+  const o = await env.DB.prepare(`SELECT ${CAMPOS_OPCAO} FROM opcoes WHERE id = ?`).bind(opcaoId).first<{ item_id: number }>();
+  if (!o) throw new Erro(404, 'Opção não encontrada.');
+  return o;
+}
+
+function camposOpcao(b: Record<string, unknown>) {
+  return [
+    texto(b.nome, 'o nome', 120),
+    centavosOpcional(b.preco_centavos, false),
+    link(b.link),
+    cm(b.largura_cm, 'Largura', 600),
+    cm(b.altura_cm, 'Altura', 300),
+    cm(b.profundidade_cm, 'Profundidade', 600),
+    textoOpcional(b.obs, 'Observação', 500),
+  ];
+}
+
+async function criarOpcao(env: Env, req: Request, itemId: number): Promise<Response> {
+  const b = await corpo(req);
+  await lerItem(env, itemId);
+  const n = await env.DB.prepare('SELECT count(*) AS n FROM opcoes WHERE item_id = ?').bind(itemId).first<{ n: number }>();
+  if ((n?.n ?? 0) >= MAX_OPCOES) throw new Erro(409, `Até ${MAX_OPCOES} opções por item.`);
+  const nova = await env.DB.prepare(
+    `INSERT INTO opcoes (item_id, nome, preco_centavos, link, largura_cm, altura_cm, profundidade_cm, obs)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+  ).bind(itemId, ...camposOpcao(b)).first<{ id: number }>();
+  return json(await lerOpcao(env, nova!.id), 201);
+}
+
+async function editarOpcao(env: Env, req: Request, opcaoId: number): Promise<Response> {
+  const b = await corpo(req);
+  const o = await env.DB.prepare(
+    `UPDATE opcoes SET nome = ?, preco_centavos = ?, link = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, obs = ?
+     WHERE id = ? RETURNING id`,
+  ).bind(...camposOpcao(b), opcaoId).first<{ id: number }>();
+  if (!o) throw new Erro(404, 'Opção não encontrada.');
+  return json(await lerOpcao(env, o.id));
+}
+
+/** Põe uma opção (ou o próprio item, com null) na maquete. */
+async function provar(env: Env, req: Request, itemId: number): Promise<Response> {
+  const b = await corpo(req);
+  const opcao = b.opcao_id ?? null;
+  if (opcao !== null) {
+    if (!Number.isInteger(opcao)) throw new Erro(400, 'Opção inválida.');
+    const o = await env.DB.prepare('SELECT item_id FROM opcoes WHERE id = ?').bind(opcao).first<{ item_id: number }>();
+    if (!o || o.item_id !== itemId) throw new Erro(400, 'Essa opção não é deste item.');
+  }
+  const i = await env.DB.prepare('UPDATE itens SET opcao_ativa = ? WHERE id = ? RETURNING id').bind(opcao, itemId).first();
+  if (!i) throw new Erro(404, 'Item não encontrado.');
+  return json(await lerItem(env, itemId));
+}
+
+/**
+ * "É essa": os dados da opção (preço, link, medidas, foto) passam para o item,
+ * e a opção sai da lista, porque agora ela é o item. O nome do item fica.
+ */
+async function escolherOpcao(env: Env, opcaoId: number): Promise<Response> {
+  const o = await env.DB.prepare('SELECT * FROM opcoes WHERE id = ?').bind(opcaoId).first<{
+    item_id: number; preco_centavos: number | null; link: string | null;
+    largura_cm: number | null; altura_cm: number | null; profundidade_cm: number | null;
+  }>();
+  if (!o) throw new Erro(404, 'Opção não encontrada.');
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE itens SET estimado_centavos = coalesce(?, estimado_centavos), link = coalesce(?, link),
+         largura_cm = coalesce(?, largura_cm), altura_cm = coalesce(?, altura_cm),
+         profundidade_cm = coalesce(?, profundidade_cm), opcao_ativa = NULL, atualizado_em = ?
+       WHERE id = ?`,
+    ).bind(o.preco_centavos, o.link, o.largura_cm, o.altura_cm, o.profundidade_cm, agora(), o.item_id),
+    env.DB.prepare(
+      `INSERT INTO fotos (item_id, tipo, dados, atualizado_em)
+       SELECT ?, tipo, dados, ? FROM fotos_opcoes WHERE opcao_id = ?
+       ON CONFLICT (item_id) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em`,
+    ).bind(o.item_id, agora(), opcaoId),
+    env.DB.prepare('DELETE FROM opcoes WHERE id = ?').bind(opcaoId),
+  ]);
+  return json(await lerItem(env, o.item_id));
+}
+
+// ---------- ler a página do produto ----------
+
+const NAVEGADOR = {
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  'accept-language': 'pt-BR,pt;q=0.9,en;q=0.5',
+};
+
+/** Busca com tempo e tamanho limitados. Devolve os bytes e o endereço final (depois dos redirecionamentos). */
+async function buscar(url: URL, aceita: string, maxBytes: number): Promise<{ bytes: Uint8Array<ArrayBuffer>; tipo: string; final: string }> {
+  let r: Response;
+  try {
+    r = await fetch(url.href, { headers: { ...NAVEGADOR, accept: aceita }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+  } catch {
+    throw new Erro(502, 'A loja não respondeu. Tente de novo ou preencha à mão.', 'link');
+  }
+  if (!r.ok) {
+    throw new Erro(502, r.status === 403 || r.status === 429
+      ? 'Essa loja bloqueia a leitura automática. Preencha à mão.'
+      : `A loja respondeu com erro (${r.status}).`, 'link');
+  }
+  const final = enderecoPublico(r.url || url.href);
+  if (!final) throw new Erro(400, 'O link levou para um endereço que não dá para ler.', 'link');
+  const tamanho = Number(r.headers.get('content-length') ?? 0);
+  if (tamanho > maxBytes) throw new Erro(413, 'Arquivo grande demais.', 'link');
+  const leitor = r.body!.getReader();
+  const pedacos: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await leitor.cancel();
+      // Página enorme: o que importa (cabeçalho, JSON-LD) costuma estar no começo.
+      if (aceita.startsWith('text/html')) break;
+      throw new Erro(413, 'Arquivo grande demais.', 'link');
+    }
+    pedacos.push(value);
+  }
+  const bytes = new Uint8Array(new ArrayBuffer(Math.min(total, maxBytes)));
+  let pos = 0;
+  for (const p of pedacos) {
+    bytes.set(p.subarray(0, bytes.length - pos), pos);
+    pos += p.length;
+    if (pos >= bytes.length) break;
+  }
+  return { bytes, tipo: (r.headers.get('content-type') ?? '').toLowerCase(), final: final.href };
+}
+
+async function lerLink(req: Request): Promise<Response> {
+  const b = await corpo(req);
+  const url = enderecoPublico(b.url);
+  if (!url) throw new Erro(400, 'Cole o endereço completo da página do produto.', 'link');
+  const { bytes, tipo, final } = await buscar(url, 'text/html,application/xhtml+xml', 3_000_000);
+  if (!tipo.includes('html')) throw new Erro(400, 'Esse link não é uma página de produto.', 'link');
+  const html = new TextDecoder().decode(bytes);
+  const p = lerProduto(html, final);
+  if (!p.nome && !p.preco_centavos && !p.imagem) {
+    throw new Erro(422, 'Não achei os dados do produto nessa página. Algumas lojas só mostram para navegador de verdade; preencha à mão.', 'link');
+  }
+  return json({ ...p, link: url.href });
+}
+
+/** A foto do produto passa por aqui para o app poder recortar o fundo (sem isso, o navegador bloqueia). */
+async function imagemDoLink(url: URL): Promise<Response> {
+  const alvo = enderecoPublico(url.searchParams.get('url'));
+  if (!alvo) throw new Erro(400, 'Endereço de imagem inválido.', 'link');
+  const { bytes, tipo } = await buscar(alvo, 'image/avif,image/webp,image/png,image/jpeg,image/*', 6_000_000);
+  if (!tipo.startsWith('image/') || tipo.includes('svg')) throw new Erro(400, 'Esse endereço não é uma foto.', 'link');
+  return new Response(bytes, { headers: { 'content-type': tipo.split(';')[0], 'cache-control': 'private, max-age=600' } });
 }
 
 // ---------- posição dos móveis na maquete ----------
@@ -388,12 +555,13 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
-    const [comodos, itens, layout] = await env.DB.batch([
+    const [comodos, itens, layout, opcoes] = await env.DB.batch([
       env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos ORDER BY ordem, nome`),
       env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens ORDER BY id LIMIT 5000`),
       env.DB.prepare('SELECT chave, area, x, z, rot FROM layout'),
+      env.DB.prepare(`SELECT ${CAMPOS_OPCAO} FROM opcoes ORDER BY item_id, id LIMIT 5000`),
     ]);
-    return json({ comodos: comodos.results, itens: itens.results, layout: layout.results });
+    return json({ comodos: comodos.results, itens: itens.results, layout: layout.results, opcoes: opcoes.results });
   }
 
   if (recurso === 'itens') {
@@ -410,7 +578,13 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
       return json({ ok: true });
     }
     if (param && acao === 'comprar' && m === 'POST') return comprar(env, req, email, id(param));
-    if (param && acao === 'foto' && m === 'PUT') return salvarFoto(env, req, id(param));
+    if (param && acao === 'foto' && m === 'PUT') {
+      await lerItem(env, id(param));
+      await guardarFoto(env, req, 'fotos', id(param));
+      return json(await lerItem(env, id(param)));
+    }
+    if (param && acao === 'opcoes' && m === 'POST') return criarOpcao(env, req, id(param));
+    if (param && acao === 'provar' && m === 'POST') return provar(env, req, id(param));
     if (param && acao === 'foto' && m === 'DELETE') {
       await env.DB.prepare('DELETE FROM fotos WHERE item_id = ?').bind(id(param)).run();
       return json(await lerItem(env, id(param)));
@@ -418,7 +592,31 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
     if (param && acao === 'desfazer' && m === 'POST') return desfazerCompra(env, id(param));
   }
 
-  if (recurso === 'fotos' && param && m === 'GET') return verFoto(env, id(param));
+  if (recurso === 'fotos' && param && m === 'GET') return verFoto(env, 'fotos', id(param));
+
+  if (recurso === 'opcoes' && param) {
+    const oid = id(param);
+    if (!acao && m === 'PUT') return editarOpcao(env, req, oid);
+    if (!acao && m === 'DELETE') {
+      // Se era a que estava na maquete, o item volta a aparecer (ON DELETE SET NULL).
+      await env.DB.prepare('DELETE FROM opcoes WHERE id = ?').bind(oid).run();
+      return json({ ok: true });
+    }
+    if (acao === 'escolher' && m === 'POST') return escolherOpcao(env, oid);
+    if (acao === 'foto' && m === 'GET') return verFoto(env, 'fotos_opcoes', oid);
+    if (acao === 'foto' && m === 'PUT') {
+      await lerOpcao(env, oid);
+      await guardarFoto(env, req, 'fotos_opcoes', oid);
+      return json(await lerOpcao(env, oid));
+    }
+    if (acao === 'foto' && m === 'DELETE') {
+      await env.DB.prepare('DELETE FROM fotos_opcoes WHERE opcao_id = ?').bind(oid).run();
+      return json(await lerOpcao(env, oid));
+    }
+  }
+
+  if (recurso === 'ler-link' && m === 'POST') return lerLink(req);
+  if (recurso === 'link-imagem' && m === 'GET') return imagemDoLink(url);
 
   if (recurso === 'layout') {
     if (!param && m === 'PUT') return salvarLayout(env, req);

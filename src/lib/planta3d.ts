@@ -16,9 +16,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
-  AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, distribuir, situacao, miniaturaDo,
-  pecaMovel, pecaNoLugar, prenderNaArea, chavePeca, chaveItem, vaiNoChao, lugarPadrao, meio,
-  pecaDoItem,
+  AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, miniaturaDo,
+  prenderNaArea, meio, montar, caixasDe, conflitos, NOME_PECA, vaiNoChao,
+  type Conflito, type Montagem,
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
@@ -50,6 +50,8 @@ export interface Opcoes {
   aoVoltarMovel?: (chave: string) => void;
   /** Modo arrumar: móvel escolhido (ou nenhum). */
   aoSelecionar?: (m: MovelEscolhido | null) => void;
+  /** O que não cabe (passa do cômodo, bate em outro móvel, fecha porta). */
+  aoAvisos?: (avisos: Conflito[]) => void;
 }
 
 export interface MovelEscolhido {
@@ -412,14 +414,6 @@ function cama(g: THREE.Object3D, w: number, d: number, m: Mats, travesseiros: 1 
   }
   caixa(g, w + 0.08, 1.05, 0.08, m.madeiraEscura, 0, 0, -d / 2 - 0.02);
 }
-
-/** Nome para mostrar quando o móvel não é de nenhum item da lista (decoração). */
-const NOME_MODELO: Partial<Record<Peca['modelo'], string>> = {
-  geladeira: 'Geladeira', fogao: 'Fogão', bancada: 'Bancada', lavadora: 'Máquina de lavar', varal: 'Varal',
-  sofa: 'Sofá', mesa: 'Mesa', cadeiras: 'Cadeiras', tapete: 'Tapete', rack: 'Rack', mesa_centro: 'Mesa de centro',
-  luminaria: 'Luminária', planta: 'Planta', cama_casal: 'Cama de casal', cama_solteiro: 'Cama de solteiro',
-  criados: 'Criados-mudos', comoda: 'Cômoda', escrivaninha: 'Escrivaninha', cadeira: 'Cadeira', lixeira: 'Lixeira',
-};
 
 const DE_PAREDE = new Set<Peca['modelo']>(['cortina', 'quadro', 'espelho', 'tv', 'armario_aereo', 'guarda_roupa']);
 const DIRECAO: Record<Frente, [number, number]> = { 'x+': [1, 0], 'x-': [-1, 0], 'z+': [0, 1], 'z-': [0, -1] };
@@ -1006,31 +1000,27 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     geracao++;
     arrasto = null;
     estados.clear();
+    montagens.clear();
     for (const a of areasVisiveis) {
       const info = infos.find((i) => i.id === a.id);
       if (!info) continue;
-      const { pecas, modulos, pequenos } = distribuir(a, info.itens);
-      for (const p of a.pecas) {
-        if (p.fixa) continue;
-        const movel = pecaMovel(p);
-        const chave = chavePeca(a.id, p);
-        // No lugar que vocês escolheram (ou no da planta, se nunca mexeram).
-        const lugar = movel ? pecaNoLugar(a, p, layout[chave]) : p;
-        const itens = pecas.get(p.id);
-        const s = situacao(itens);
+      // Onde fica cada coisa: a mesma conta que o "não cabe" usa.
+      const mont = montar(a, info.itens, layout);
+      montagens.set(a.id, mont);
+      const { modulos, pequenos } = mont.distribuicao;
+      for (const { peca: p, lugar, itens, principal, situacao: s, chave, movel } of mont.pecas) {
         // A foto só vale para a peça do item: "Mesa com 6 cadeiras" com foto
         // mostra a foto na mesa, e as cadeiras continuam desenhadas.
-        const comFoto = itens?.find((i) => i.foto && pecaDoItem(a, i.nome) === p);
+        const comFoto = principal?.foto ? principal : undefined;
         let g: THREE.Group;
-        let pegada = { w: lugar.ret.w, d: lugar.ret.d };
+        const pegada = { w: lugar.ret.w, d: lugar.ret.d };
         if (comFoto) {
           const tam = tamanhoDo(comFoto);
           const deLado = lugar.frente === 'x+' || lugar.frente === 'x-';
-          // Largura ao longo da frente; sem medida, a do lugar da planta.
-          const larg = tam.w ?? (deLado ? lugar.ret.d : lugar.ret.w);
-          const fundo = tam.d ?? (deLado ? lugar.ret.w : lugar.ret.d);
-          pegada = deLado ? { w: fundo, d: larg } : { w: larg, d: fundo };
-          const [cx, cz] = prenderNaArea(a, ...meio(lugar.ret), pegada.w, pegada.d);
+          // Já no tamanho real (pecaComMedidas); sem medida, o do lugar da planta.
+          const larg = deLado ? lugar.ret.d : lugar.ret.w;
+          const fundo = deLado ? lugar.ret.w : lugar.ret.d;
+          const [cx, cz] = meio(lugar.ret);
           g = new THREE.Group();
           g.position.set(cx, lugar.y ?? 0, cz);
           const chao = new THREE.Group();
@@ -1051,17 +1041,19 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
           g.userData = { itens, area: a.id, nome: itens!.map((i) => i.nome).join(' + '), comprado: s === 'comprado' };
           tocaveis.push(g);
         }
+        g.userData.caixa = chave;
         if (movel) {
-          Object.assign(g.userData, { chave, rot: layout[chave]?.rot ?? 0, pegada, nomeMovel: g.userData.nome ?? NOME_MODELO[p.modelo] ?? 'Móvel' });
+          Object.assign(g.userData, { chave, rot: layout[chave]?.rot ?? 0, pegada, nomeMovel: g.userData.nome ?? NOME_PECA[p.modelo] ?? 'Móvel' });
           moveis.push(g);
         }
         if (DE_PAREDE.has(p.modelo)) deParede.push({ g, frente: lugar.frente ?? 'z+', centro: new THREE.Vector2(...meio(lugar.ret)) });
         lista.add(g);
       }
       for (const mod of a.modulos ?? []) construirModulo(a, mod, modulos.get(mod.id) ?? []);
-      pequenos.filter(vaiNoChao).forEach((item, k) => itemNoChao(a, item, k));
+      mont.noChao.forEach((n) => itemNoChao(a, n));
       pacotinhos(a, pequenos.filter((i) => !vaiNoChao(i)));
     }
+    conferir();
     // O módulo que estava aberto continua aberto, com o conteúdo atualizado.
     if (aberto) {
       const est = estados.get(aberto);
@@ -1077,27 +1069,69 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
 
   /** Item com foto, grande e sem lugar na planta: fica de pé no chão, e dá para arrastar. */
-  function itemNoChao(a: Area, item: Item, k: number) {
-    const chave = chaveItem(item);
-    const l = layout[chave];
-    const tam = tamanhoDo(item);
-    const rot = l?.rot ?? 0;
-    const larg = tam.w ?? 0.5;
-    const fundo = tam.d ?? Math.min(larg, 0.5);
-    const pegada = rot % 2 ? { w: fundo, d: larg } : { w: larg, d: fundo };
-    const [x0, z0] = l ? [l.x, l.z] : lugarPadrao(a, k);
-    const [x, z] = prenderNaArea(a, x0, z0, pegada.w, pegada.d);
+  function itemNoChao(a: Area, n: Montagem['noChao'][number]) {
+    const { item, ret, rot, chave, largura, fundo } = n;
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    const [cx, cz] = meio(ret);
+    g.position.set(cx, 0, cz);
     const chao = new THREE.Group();
     chao.rotation.y = (rot * Math.PI) / 2;
     g.add(chao);
-    pegadaNoChao(chao, larg, fundo, !!item.comprado);
-    chao.add(produto(item, tam, !!item.comprado));
-    g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada, nomeMovel: item.nome };
+    pegadaNoChao(chao, largura, fundo, !!item.comprado);
+    chao.add(produto(item, tamanhoDo(item), !!item.comprado));
+    g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada: { w: ret.w, d: ret.d }, nomeMovel: item.nome, caixa: chave };
     lista.add(g);
     tocaveis.push(g);
     moveis.push(g);
+  }
+
+  // ---------- não cabe: marca em vermelho no chão ----------
+
+  const montagens = new Map<AreaId, Montagem>();
+  let avisos = new THREE.Group();
+  const linhaAviso = new THREE.LineBasicMaterial({ color: 0xc0392b });
+  const fundoAviso = new THREE.MeshBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.16, depthWrite: false });
+  let ultimosAvisos = '';
+
+  /**
+   * Confere os cômodos à vista. Durante o arrasto, o móvel arrastado entra
+   * com a posição do dedo (ainda não gravada).
+   */
+  function conferir() {
+    limpar(avisos);
+    avisos.removeFromParent();
+    avisos = new THREE.Group();
+    const todos: Conflito[] = [];
+    for (const [id, mont] of montagens) {
+      const a = AREAS.find((x) => x.id === id)!;
+      let caixas = caixasDe(a, mont);
+      if (arrasto?.moveu && arrasto.area.id === id) {
+        const g = arrasto.g;
+        const { w, d } = g.userData.pegada as { w: number; d: number };
+        caixas = caixas.map((c) => (c.id === g.userData.chave ? { ...c, ret: { x: g.position.x - w / 2, z: g.position.z - d / 2, w, d } } : c));
+      }
+      const achados = conflitos(a, caixas);
+      for (const c of achados) {
+        const cx = caixas.find((x) => x.id === c.id)!;
+        const r = retangulo(cx.ret.w + 0.04, cx.ret.d + 0.04, linhaAviso);
+        r.position.set(cx.ret.x + cx.ret.w / 2, 0.014, cx.ret.z + cx.ret.d / 2);
+        avisos.add(r);
+        const f = new THREE.Mesh(new THREE.PlaneGeometry(cx.ret.w + 0.04, cx.ret.d + 0.04), fundoAviso);
+        f.rotation.x = -Math.PI / 2;
+        f.position.set(r.position.x, 0.01, r.position.z);
+        f.raycast = () => {};
+        avisos.add(f);
+      }
+      todos.push(...achados);
+    }
+    mundo.add(avisos);
+    // Só avisa a tela quando muda (no arrasto, isto roda a cada movimento).
+    const chave = JSON.stringify(todos);
+    if (chave !== ultimosAvisos) {
+      ultimosAvisos = chave;
+      opcoes.aoAvisos?.(todos);
+    }
+    pedirQuadro();
   }
 
   // ---------- móveis planejados: armários, gavetas e bancadas ----------
@@ -1749,7 +1783,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     for (const m of marcas?.children ?? []) {
       if (m.userData.chave === escolhido) m.position.set(x, m.position.y, z);
     }
-    pedirQuadro();
+    conferir();
   }
 
   function aoSoltarArrasto(e: PointerEvent) {

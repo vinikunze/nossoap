@@ -140,6 +140,48 @@ conferir('rotação inválida (400)', giro.status === 400, giro);
 const volta = await pedir('DELETE', `layout/${encodeURIComponent('peca:sala:sofa')}`);
 conferir('volta o móvel para o lugar da planta', volta.status === 200, volta);
 
+// Provador de opções
+const sofa = await pedir('POST', 'itens', { chave: chave(), comodo_id: cozinha.id, nome: 'Sofá teste', estimado_centavos: 200000 });
+const op1 = await pedir('POST', `itens/${sofa.dados.id}/opcoes`, { nome: 'Sofá Lara', preco_centavos: 239990, link: 'loja.com/lara', largura_cm: 210, altura_cm: 88, profundidade_cm: 92, obs: null });
+conferir('cria opção (201)', op1.status === 201 && op1.dados?.nome === 'Sofá Lara' && op1.dados?.link === 'https://loja.com/lara' && op1.dados?.foto === null, op1);
+const op2 = await pedir('POST', `itens/${sofa.dados.id}/opcoes`, { nome: 'Sofá Bia', preco_centavos: null, link: null, largura_cm: null, altura_cm: null, profundidade_cm: null, obs: null });
+conferir('opção só com nome', op2.status === 201, op2);
+const opRuim = await pedir('POST', `itens/${sofa.dados.id}/opcoes`, { nome: 'x', largura_cm: 900 });
+conferir('recusa medida absurda na opção (400)', opRuim.status === 400, opRuim);
+const subirOp = await fetch(`${BASE}/api/opcoes/${op1.dados.id}/foto`, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: png });
+const opFoto = await subirOp.json();
+conferir('foto da opção', subirOp.status === 200 && typeof opFoto.foto === 'string', opFoto);
+conferir('devolve a foto da opção', (await fetch(`${BASE}/api/opcoes/${op1.dados.id}/foto`)).status === 200);
+const opEd = await pedir('PUT', `opcoes/${op2.dados.id}`, { nome: 'Sofá Bia 3 lugares', preco_centavos: 189900 });
+conferir('edita opção', opEd.dados?.nome === 'Sofá Bia 3 lugares' && opEd.dados?.preco_centavos === 189900, opEd);
+const provou = await pedir('POST', `itens/${sofa.dados.id}/provar`, { opcao_id: op1.dados.id });
+conferir('prova opção na maquete', provou.dados?.opcao_ativa === op1.dados.id, provou);
+const alheia = await pedir('POST', `itens/${padrao.dados.id}/provar`, { opcao_id: op1.dados.id });
+conferir('não prova opção de outro item (400)', alheia.status === 400, alheia);
+const comOpcoes = await pedir('GET', 'dados');
+conferir('opções vêm junto com a lista', comOpcoes.dados.opcoes?.filter((o) => o.item_id === sofa.dados.id).length === 2, comOpcoes.dados.opcoes);
+const escolheu = await pedir('POST', `opcoes/${op1.dados.id}/escolher`);
+conferir('“é essa” passa preço, link e medidas para o item', escolheu.dados?.estimado_centavos === 239990 && escolheu.dados?.link === 'https://loja.com/lara' && escolheu.dados?.largura_cm === 210 && escolheu.dados?.opcao_ativa === null, escolheu);
+conferir('“é essa” passa a foto', typeof escolheu.dados?.foto === 'string', escolheu.dados);
+conferir('“é essa” mantém o nome do item', escolheu.dados?.nome === 'Sofá teste', escolheu.dados?.nome);
+const aposEscolher = await pedir('GET', 'dados');
+conferir('a escolhida sai das opções', !aposEscolher.dados.opcoes.some((o) => o.id === op1.dados.id) && aposEscolher.dados.opcoes.some((o) => o.id === op2.dados.id), aposEscolher.dados.opcoes);
+await pedir('POST', `itens/${sofa.dados.id}/provar`, { opcao_id: op2.dados.id });
+await pedir('DELETE', `opcoes/${op2.dados.id}`);
+const semAtiva = await pedir('GET', `itens/${sofa.dados.id}`);
+conferir('apagar a opção provada devolve o item à maquete', semAtiva.dados?.opcao_ativa === null, semAtiva.dados);
+const op3 = await pedir('POST', `itens/${sofa.dados.id}/opcoes`, { nome: 'Some junto' });
+await pedir('DELETE', `itens/${sofa.dados.id}`);
+conferir('apagar o item apaga as opções', (await pedir('PUT', `opcoes/${op3.dados.id}`, { nome: 'x' })).status === 404);
+
+// Ler a página do produto (só as recusas: buscar loja de verdade depende da internet)
+const semUrl = await pedir('POST', 'ler-link', { url: 'não é link' });
+conferir('ler-link recusa texto (400)', semUrl.status === 400 && semUrl.dados?.codigo === 'link', semUrl);
+const interno = await pedir('POST', 'ler-link', { url: 'http://localhost:8787/admin' });
+conferir('ler-link recusa endereço interno (400)', interno.status === 400, interno);
+const imgInterna = await fetch(`${BASE}/api/link-imagem?url=${encodeURIComponent('http://127.0.0.1/a.png')}`);
+conferir('link-imagem recusa endereço interno (400)', imgInterna.status === 400, imgInterna.status);
+
 // Limpeza
 for (const i of [id, padrao.dados.id]) await pedir('DELETE', `itens/${i}`);
 const fim = await pedir('GET', 'dados');

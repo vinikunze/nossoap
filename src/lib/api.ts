@@ -1,4 +1,4 @@
-import type { Comodo, Item, Layout, Prioridade } from '../../shared/tipos';
+import type { Comodo, Item, Layout, Opcao, Prioridade, ProdutoDoLink } from '../../shared/tipos';
 
 export class ErroApi extends Error {
   constructor(public status: number, message: string) {
@@ -62,11 +62,29 @@ export interface DadosItem {
   profundidade_cm?: number | null;
 }
 
+export interface DadosOpcao {
+  nome: string;
+  preco_centavos: number | null;
+  link: string | null;
+  largura_cm: number | null;
+  altura_cm: number | null;
+  profundidade_cm: number | null;
+  obs: string | null;
+}
+
 export const api = {
   eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
-  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[] }>('GET', 'dados'),
+  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[] }>('GET', 'dados'),
+  criarOpcao: (itemId: number, o: DadosOpcao) => pedir<Opcao>('POST', `itens/${itemId}/opcoes`, o),
+  editarOpcao: (id: number, o: DadosOpcao) => pedir<Opcao>('PUT', `opcoes/${id}`, o),
+  apagarOpcao: (id: number) => pedir('DELETE', `opcoes/${id}`),
+  salvarFotoOpcao: (id: number, foto: Blob) => pedir<Opcao>('PUT', `opcoes/${id}/foto`, foto),
+  apagarFotoOpcao: (id: number) => pedir<Opcao>('DELETE', `opcoes/${id}/foto`),
+  provar: (itemId: number, opcao_id: number | null) => pedir<Item>('POST', `itens/${itemId}/provar`, { opcao_id }),
+  escolherOpcao: (id: number) => pedir<Item>('POST', `opcoes/${id}/escolher`),
+  lerLink: (url: string) => pedir<ProdutoDoLink>('POST', 'ler-link', { url }),
   salvarFoto: (id: number, foto: Blob) => pedir<Item>('PUT', `itens/${id}/foto`, foto),
   apagarFoto: (id: number) => pedir<Item>('DELETE', `itens/${id}/foto`),
   salvarLayout: (l: Layout) => pedir<Layout>('PUT', 'layout', l),
@@ -87,4 +105,18 @@ export function novaChave(): string {
 }
 
 /** Endereço da foto de um item (a versão no endereço deixa o navegador guardar). */
-export const enderecoFoto = (i: Pick<Item, 'id' | 'foto'>) => (i.foto ? `/api/fotos/${i.id}?v=${encodeURIComponent(i.foto)}` : null);
+export const enderecoFoto = (i: Pick<Item, 'id' | 'foto'> & { foto_url?: string | null }) =>
+  i.foto_url !== undefined ? i.foto_url : i.foto ? `/api/fotos/${i.id}?v=${encodeURIComponent(i.foto)}` : null;
+
+export const enderecoFotoOpcao = (o: Pick<Opcao, 'id' | 'foto'>) =>
+  o.foto ? `/api/opcoes/${o.id}/foto?v=${encodeURIComponent(o.foto)}` : null;
+
+/** Baixa a foto achada na página da loja (pela API, para o navegador deixar recortar). */
+export async function baixarImagemDoLink(url: string): Promise<Blob> {
+  const r = await fetch(`/api/link-imagem?url=${encodeURIComponent(url)}`, { credentials: 'same-origin' });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({})) as { erro?: string };
+    throw new ErroApi(r.status, d.erro ?? 'Não deu para baixar a foto.');
+  }
+  return r.blob();
+}

@@ -11,7 +11,7 @@ function item(p: Partial<Item> = {}): Item {
   return {
     id: n, comodo_id: 1, nome: `Item ${n}`, quantidade: 1, prioridade: 'logo', estimado_centavos: null,
     pago_centavos: null, link: null, obs: null, comprado: 0, comprado_em: null, criado_em: '2026-11-08T00:00:00Z',
-    largura_cm: null, altura_cm: null, profundidade_cm: null, foto: null, ...p,
+    largura_cm: null, altura_cm: null, profundidade_cm: null, foto: null, opcao_ativa: null, ...p,
   };
 }
 const comprado = (p: Partial<Item> = {}) => item({ comprado: 1, comprado_em: '2026-11-08T12:00:00Z', ...p });
@@ -352,5 +352,59 @@ describe('contorno da foto (para virar sólido)', () => {
   it('dois pedaços separados viram duas formas; um pixel solto é ignorado', () => {
     const s = silhuetas(mascara(40, 20, (x, y) => (y >= 2 && y < 18 && ((x >= 2 && x < 15) || (x >= 22 && x < 38))) || (x === 18 && y === 0)), 40, 20);
     expect(s).toHaveLength(2);
+  });
+});
+
+import { montar, caixasDe, conflitos, bateNaPorta, pecaComMedidas } from '../shared/planta';
+
+describe('não cabe', () => {
+  // Um item para cada peça solta, sem medidas: tudo no lugar da planta.
+  const tudoNaLista = (a: (typeof AREAS)[number]) =>
+    a.pecas.filter((p) => !p.fixa && p.chaves?.length).map((p, k) => item({ id: 900 + k, nome: p.chaves![0] }));
+
+  it('a planta como foi desenhada não dá aviso', () => {
+    for (const a of AREAS) {
+      const m = montar(a, tudoNaLista(a), {});
+      expect(conflitos(a, caixasDe(a, m)), a.id).toEqual([]);
+    }
+  });
+
+  it('sofá grande demais bate no rack e passa do tamanho', () => {
+    const sala = AREAS.find((a) => a.id === 'sala')!;
+    const sofa = item({ id: 1, nome: 'Sofá', largura_cm: 250, profundidade_cm: 95 });
+    let c = conflitos(sala, caixasDe(sala, montar(sala, [sofa, item({ id: 2, nome: 'Rack' })], {})));
+    expect(c.map((x) => x.tipo)).toContain('movel');
+    const gigante = item({ id: 1, nome: 'Sofá', largura_cm: 500 });
+    c = conflitos(sala, caixasDe(sala, montar(sala, [gigante], {})));
+    expect(c[0].tipo).toBe('tamanho');
+    expect(c[0].texto).toContain('500 cm');
+  });
+
+  it('geladeira mais larga que o vão encosta no armário', () => {
+    const coz = AREAS.find((a) => a.id === 'cozinha')!;
+    const ok = conflitos(coz, caixasDe(coz, montar(coz, [item({ id: 1, nome: 'Geladeira', largura_cm: 70 })], {})));
+    expect(ok).toEqual([]);
+    const larga = conflitos(coz, caixasDe(coz, montar(coz, [item({ id: 1, nome: 'Geladeira', largura_cm: 80 })], {})));
+    expect(larga[0]?.texto).toMatch(/Geladeira bate em armário/);
+  });
+
+  it('móvel arrastado para a frente da porta', () => {
+    const q2 = AREAS.find((a) => a.id === 'quarto2')!;
+    const porta = PORTAS.find((p) => p.id === 'quarto2')!;
+    expect(bateNaPorta({ x: 5.4, z: 2.95, w: 0.5, d: 0.5 }, porta)).toBe(true);
+    // Fora do arco (no canto longe da dobradiça) não atrapalha.
+    expect(bateNaPorta({ x: 6.0, z: 3.6, w: 0.5, d: 0.5 }, porta)).toBe(false);
+    const m = montar(q2, [item({ id: 1, nome: 'Cama' })], { 'peca:quarto2:cama': { chave: 'peca:quarto2:cama', area: 'quarto2', x: 5.8, z: 3.9, rot: 0 } });
+    expect(conflitos(q2, caixasDe(q2, m)).some((c) => c.tipo === 'porta')).toBe(true);
+  });
+
+  it('medida real muda o tamanho e fica dentro do cômodo', () => {
+    const sala = AREAS.find((a) => a.id === 'sala')!;
+    const sofa = sala.pecas.find((p) => p.modelo === 'sofa')!; // frente x+: largura ao longo de z
+    const r = pecaComMedidas(sala, sofa, { largura_cm: 230, profundidade_cm: 100, altura_cm: 90 });
+    expect(r.ret.d).toBeCloseTo(2.3);
+    expect(r.ret.w).toBeCloseTo(1.0);
+    expect(r.h).toBeCloseTo(0.9);
+    expect(r.ret.z + r.ret.d).toBeLessThanOrEqual(sala.ret.z + sala.ret.d + 1e-9);
   });
 });

@@ -1,7 +1,7 @@
 // Estado compartilhado entre as telas. A lista inteira fica na memória:
 // cada mudança atualiza aqui na hora, sem recarregar tudo do servidor.
 
-import type { Comodo, Item, Layout } from '../../shared/tipos';
+import type { Comodo, Item, Layout, Opcao } from '../../shared/tipos';
 import { api } from './api';
 
 class Estado {
@@ -12,6 +12,8 @@ class Estado {
   itens = $state<Item[]>([]);
   /** Móveis que vocês arrastaram na maquete: chave → posição. */
   layout = $state<Record<string, Layout>>({});
+  /** Candidatos de cada item (o provador). */
+  opcoes = $state<Opcao[]>([]);
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
@@ -39,6 +41,36 @@ class Estado {
     this.comodos = dados.comodos;
     this.itens = dados.itens;
     this.layout = Object.fromEntries((dados.layout ?? []).map((l) => [l.chave, l]));
+    this.opcoes = dados.opcoes ?? [];
+  }
+
+  opcoesDo(itemId: number): Opcao[] {
+    return this.opcoes.filter((o) => o.item_id === itemId);
+  }
+
+  guardarOpcao(o: Opcao) {
+    const i = this.opcoes.findIndex((x) => x.id === o.id);
+    if (i >= 0) this.opcoes[i] = o;
+    else this.opcoes.push(o);
+  }
+
+  tirarOpcao(id: number) {
+    this.opcoes = this.opcoes.filter((o) => o.id !== id);
+    // O banco faz o mesmo (ON DELETE SET NULL).
+    for (const i of this.itens) if (i.opcao_ativa === id) i.opcao_ativa = null;
+  }
+
+  /** Põe a opção na maquete na hora; se o servidor recusar, volta. */
+  async provar(item: Item, opcaoId: number | null) {
+    const antes = item.opcao_ativa;
+    const atual = this.itens.find((x) => x.id === item.id);
+    if (atual) atual.opcao_ativa = opcaoId;
+    try {
+      this.guardar(await api.provar(item.id, opcaoId));
+    } catch (e) {
+      if (atual) atual.opcao_ativa = antes;
+      this.erro(e);
+    }
   }
 
   /** Muda na tela na hora e grava; se o servidor recusar, volta. */
@@ -76,6 +108,7 @@ class Estado {
 
   tirar(id: number) {
     this.itens = this.itens.filter((x) => x.id !== id);
+    this.opcoes = this.opcoes.filter((o) => o.item_id !== id);
     const { [`item:${id}`]: _, ...resto } = this.layout;
     this.layout = resto;
   }
