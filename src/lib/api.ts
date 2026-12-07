@@ -1,4 +1,4 @@
-import type { Comodo, Item, Layout, Opcao, Prioridade, ProdutoDoLink } from '../../shared/tipos';
+import type { Comodo, Item, Layout, Opcao, OpcoesFinancas, Preco, Presente, Prioridade, ProdutoDoLink, Reserva } from '../../shared/tipos';
 
 export class ErroApi extends Error {
   constructor(public status: number, message: string) {
@@ -60,6 +60,18 @@ export interface DadosItem {
   largura_cm?: number | null;
   altura_cm?: number | null;
   profundidade_cm?: number | null;
+  presente?: number;
+}
+
+export interface DadosLancamento {
+  quem: 'vinicius' | 'sofia';
+  valor_centavos: number;
+  data: string;
+  categoria_id: number | null;
+  forma: string;
+  cartao_id: number | null;
+  parcelas: number;
+  descricao?: string;
 }
 
 export interface DadosOpcao {
@@ -76,7 +88,21 @@ export const api = {
   eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
-  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[] }>('GET', 'dados'),
+  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[]; precos: Preco[]; reservas: Reserva[] }>('GET', 'dados'),
+  conferirPreco: (tipo: 'itens' | 'opcoes', id: number) =>
+    pedir<{ item?: Item; opcao?: Opcao; precos: Preco[] }>('POST', `${tipo}/${id}/conferir-preco`),
+  opcoesFinancas: () => pedir<OpcoesFinancas>('GET', 'financas'),
+  lancarNasFinancas: (id: number, d: DadosLancamento) => pedir<Item>('POST', `itens/${id}/financas`, d),
+  linkPresentes: () => pedir<{ codigo: string | null }>('GET', 'presentes/link'),
+  novoLinkPresentes: () => pedir<{ codigo: string }>('POST', 'presentes/link'),
+  fecharLinkPresentes: () => pedir<{ codigo: null }>('DELETE', 'presentes/link'),
+  tirarReserva: (itemId: number) => pedir('DELETE', `itens/${itemId}/reserva`),
+  // O link público (sem login).
+  convite: (codigo: string) => pedir<{ itens: Presente[] }>('GET', `convite/${encodeURIComponent(codigo)}`),
+  reservar: (codigo: string, item_id: number, nome: string, recado: string | null) =>
+    pedir<{ codigo: string }>('POST', `convite/${encodeURIComponent(codigo)}/reservar`, { item_id, nome, recado }),
+  desfazerReserva: (codigo: string, item_id: number, codigoReserva: string) =>
+    pedir<{ ok: true }>('POST', `convite/${encodeURIComponent(codigo)}/desfazer`, { item_id, codigo: codigoReserva }),
   criarOpcao: (itemId: number, o: DadosOpcao) => pedir<Opcao>('POST', `itens/${itemId}/opcoes`, o),
   editarOpcao: (id: number, o: DadosOpcao) => pedir<Opcao>('PUT', `opcoes/${id}`, o),
   apagarOpcao: (id: number) => pedir('DELETE', `opcoes/${id}`),
@@ -95,7 +121,7 @@ export const api = {
   comprar: (id: number, pago_centavos: number | null) => pedir<Item>('POST', `itens/${id}/comprar`, { pago_centavos }),
   desfazer: (id: number) => pedir<Item>('POST', `itens/${id}/desfazer`),
   criarComodo: (nome: string, icone: string) => pedir<Comodo>('POST', 'comodos', { nome, icone }),
-  editarComodo: (id: number, c: Partial<Pick<Comodo, 'nome' | 'icone' | 'ativo' | 'area'>>) => pedir<Comodo>('PATCH', `comodos/${id}`, c),
+  editarComodo: (id: number, c: Partial<Pick<Comodo, 'nome' | 'icone' | 'ativo' | 'area' | 'orcamento_centavos'>>) => pedir<Comodo>('PATCH', `comodos/${id}`, c),
   ordenarComodos: (ids: number[]) => pedir('POST', 'comodos/ordem', { ids }),
   apagarComodo: (id: number) => pedir('DELETE', `comodos/${id}`),
 };

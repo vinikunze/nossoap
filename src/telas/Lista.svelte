@@ -13,6 +13,7 @@
   import Icone from '../lib/Icone.svelte';
   import Valor from '../lib/Valor.svelte';
   import Planta3D from '../lib/Planta3D.svelte';
+  import Orcamento from '../lib/Orcamento.svelte';
   import { area as areaDaPlanta } from '../../shared/planta';
 
   let { comodo }: { comodo?: Comodo } = $props();
@@ -90,6 +91,7 @@
     <div class="barra" role="progressbar" aria-valuenow={resumo.progresso} aria-valuemin={0} aria-valuemax={100} aria-label="Progresso do cômodo">
       <i class:completa={resumo.progresso === 100} style:width="{resumo.progresso}%"></i>
     </div>
+    <Orcamento {comodo} />
     {#if !comodo.ativo}<p class="obs">Este cômodo está arquivado. Reative em Ajustes para cadastrar itens nele.</p>{/if}
   </section>
 {/if}

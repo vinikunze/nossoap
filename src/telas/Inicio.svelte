@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronRight } from '@lucide/svelte';
-  import { totais, porComodo, ordenar } from '../../shared/resumo';
+  import { totais, porComodo, ordenar, orcamentoDo, quedaDePreco } from '../../shared/resumo';
+  import { formatarCompacto } from '../../shared/dinheiro';
   import { estado } from '../lib/estado.svelte';
   import Valor from '../lib/Valor.svelte';
   import Icone from '../lib/Icone.svelte';
@@ -11,6 +12,14 @@
 
   const geral = $derived(totais(estado.itens));
   const comodos = $derived(porComodo(estado.comodos, estado.itens));
+  // Itens cujo preço na loja baixou: vale olhar antes que suba de novo.
+  const baixaram = $derived(
+    estado.itens
+      .filter((i) => !i.comprado)
+      .map((item) => ({ item, q: quedaDePreco(estado.precosDo('item', item.id)) }))
+      .filter((x) => x.q)
+      .sort((a, b) => b.q!.baixou_centavos - a.q!.baixou_centavos),
+  );
   const essenciais = $derived(ordenar(estado.itens.filter((i) => !i.comprado && i.prioridade === 'essencial')));
 </script>
 
@@ -52,9 +61,22 @@
         <span class="num">{r.comprados} de {r.itens}</span>
         {#if r.falta_centavos}<span class="num">falta <Valor centavos={r.falta_centavos} compacto /></span>{/if}
       </div>
+      {#if orcamentoDo(r.comodo, estado.itens)}
+        {@const o = orcamentoDo(r.comodo, estado.itens)!}
+        <span class="orc num" class:acima={o.sobra_centavos < 0}>
+          {o.sobra_centavos < 0 ? `${formatarCompacto(-o.sobra_centavos)} acima do orçamento` : `cabe no orçamento (sobra ${formatarCompacto(o.sobra_centavos)})`}
+        </span>
+      {/if}
     </a>
   {/each}
 </div>
+
+{#if baixaram.length}
+  <h2 class="secao">Baixou na loja</h2>
+  <ul class="cartao lista">
+    {#each baixaram.slice(0, MAX_ESSENCIAIS) as x (x.item.id)}<LinhaItem item={x.item} mostrarComodo />{/each}
+  </ul>
+{/if}
 
 <h2 class="secao">Essenciais que faltam</h2>
 {#if essenciais.length}
@@ -103,6 +125,8 @@
   .nome { flex: 1; font-weight: var(--fw-semi); }
   .pequena { justify-content: space-between; font-size: var(--fs-200); color: var(--texto-3); }
 
+  .orc { font-size: var(--fs-200); color: var(--verde); font-weight: var(--fw-medium); margin-top: calc(-1 * var(--esp-2)); }
+  .orc.acima { color: var(--vermelho); }
   .lista { list-style: none; margin: 0; padding: 0 var(--esp-3) 0 var(--esp-1); }
   .mais { display: inline-block; margin-top: var(--esp-3); }
 </style>

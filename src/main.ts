@@ -2,8 +2,12 @@ import { mount } from 'svelte';
 import '@fontsource-variable/inter';
 import './app.css';
 import App from './App.svelte';
+import Presentes from './telas/Presentes.svelte';
 
-mount(App, { target: document.getElementById('app')! });
+// /presentes/<código>: a lista de presentes pública, sem login e sem o resto do app.
+const convite = location.pathname.match(/^\/presentes\/([\w-]{16,64})\/?$/);
+if (convite) mount(Presentes, { target: document.getElementById('app')!, props: { codigo: convite[1] } });
+else mount(App, { target: document.getElementById('app')! });
 
 // Versão nova publicada: recarrega sozinho. Confere ao abrir, ao voltar para
 // o app e a cada 5 minutos. Não recarrega com uma gaveta aberta, para não

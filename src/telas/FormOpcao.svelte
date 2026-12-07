@@ -11,6 +11,7 @@
   import CampoFoto from '../lib/CampoFoto.svelte';
   import CampoMedidas from '../lib/CampoMedidas.svelte';
   import CampoLink from '../lib/CampoLink.svelte';
+  import PrecoNaLoja from '../lib/PrecoNaLoja.svelte';
 
   let { item, editar, voltar }: { item: Item; editar?: Opcao; voltar: () => void } = $props();
 
@@ -137,6 +138,14 @@
   <p class="explica">{base ? 'Opção' : 'Nova opção'} para comparar antes de comprar. Dá para provar na maquete e, quando decidirem, tocar em “É essa”.</p>
 
   <CampoLink bind:link aoLer={lido} />
+
+  {#if base}
+    {@const atual = estado.opcoes.find((o) => o.id === base.id) ?? base}
+    {#if atual.link && link.trim() === atual.link}
+      <PrecoNaLoja tipo="opcao" id={atual.id} conferidoEm={atual.conferido_em} erroLeitura={atual.conferido_erro}
+        estimado={preco} usar={(c) => { preco = c; estado.avisar('Preço atualizado. Toque em Salvar para gravar.'); }} />
+    {/if}
+  {/if}
 
   <label class="campo">
     <span>Nome da opção</span>

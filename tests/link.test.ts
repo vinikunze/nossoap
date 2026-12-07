@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lerProduto, centavosDe, medidasDoTexto, enderecoPublico, textoDaPagina } from '../worker/link';
+import { lerProduto, lerPreco, centavosDe, medidasDoTexto, enderecoPublico, textoDaPagina } from '../worker/link';
 
 describe('ler a página do produto', () => {
   it('preço em qualquer formato', () => {
@@ -62,5 +62,18 @@ describe('ler a página do produto', () => {
     expect(enderecoPublico('ftp://x.com/a')).toBeNull();
     expect(enderecoPublico('https://x.com:8443/a')).toBeNull();
     expect(enderecoPublico(42)).toBeNull();
+  });
+});
+
+describe('ler só o preço (o acompanhamento)', () => {
+  it('pega o preço da oferta no JSON-LD', () => {
+    const html = `<script type="application/ld+json">{"@type":"Product","name":"Sofá","offers":{"@type":"Offer","price":"2499.90","priceCurrency":"BRL"}}</script>`;
+    expect(lerPreco(html)).toBe(249990);
+  });
+  it('ou da etiqueta meta', () => {
+    expect(lerPreco('<meta property="product:price:amount" content="1.299,00">')).toBe(129900);
+  });
+  it('não chuta preço solto no texto', () => {
+    expect(lerPreco('<p>De R$ 3.000 por R$ 2.500</p>')).toBeNull();
   });
 });

@@ -35,6 +35,13 @@ npm run check           # tipos
 O login é simulado pelo bloco `access.dev` do `wrangler.jsonc`, que só vale
 no computador.
 
+**Para testar o lançamento no Nossas Finanças**, rode o `financas-casal`
+(`assessor-do-casal/app`) junto, em outra porta (`npx vite --port 5174`).
+Os dois servidores locais se acham sozinhos e a porta interna funciona de
+verdade. Sem ele, o botão avisa que o Finanças não respondeu e o
+`testar-api.mjs` pula essa parte. O roteiro procura a pasta do Finanças em
+`../assessor-do-casal/app` (ou `FINANCAS_DIR`).
+
 ## Publicar
 
 Banco D1 `nosso-ap` (`1ca5a1b0-485d-4974-88da-6b53d484d5d3`) já criado, com a
@@ -55,6 +62,11 @@ continua normal.
 
 **De outro lugar:** `node scripts/publicar.mjs` com `CLOUDFLARE_API_TOKEN` e
 `CLOUDFLARE_ACCOUNT_ID`.
+
+**Ordem com o Finanças:** o `wrangler.jsonc` liga o Worker `financas-casal`
+(entrada `NossoAp`). Publique o Finanças com essa classe **antes**; senão o
+botão de lançar responde que o Finanças não respondeu (o resto do app
+funciona).
 
 **Mudança no banco** não é aplicada pelo deploy. Crie `migrations/000N_nome.sql`
 e aplique no remoto (MCP da Cloudflare ou `npm run db:remote`). Ao aplicar pelo
@@ -129,3 +141,23 @@ MCP, registre também em `d1_migrations`.
   de limite (6 MB na foto). No servidor local (`npm run dev`) a busca não
   sai para a internet neste ambiente; o leitor é testado em
   `tests/link.test.ts` com HTML no formato das lojas.
+- **Preço sem agendamento** (07/12/2026): o plano gratuito dá 5 crons por
+  conta, e passar disso derruba a publicação. A abertura do app (`/api/dados`)
+  confere 2 links velhos (mais de 20 h) com `ctx.waitUntil`, depois de
+  responder. Antes de ler, um `UPDATE ... RETURNING` "reserva" o link: duas
+  aberturas ao mesmo tempo não leem o mesmo. O limite de 10 ms de CPU por
+  requisição do plano gratuito é o risco aqui (página grande); por isso o
+  acompanhamento usa `lerPreco`, que só olha JSON-LD e `meta`, e não o texto
+  inteiro como o "Preencher".
+- **Nossas Finanças por porta interna** (*service binding* com
+  `WorkerEntrypoint`): chamada direta entre os dois Workers da mesma conta,
+  sem URL pública, sem token e sem passar pelo Access de lá. O lado de lá
+  (`NossoAp` em `assessor-do-casal/app/worker/index.ts`) reaproveita o
+  `criarLancamento` do Finanças, então parcelas e fatura são calculadas por
+  ele. Erros dele voltam como texto (`{ ok: false, erro }`): classe de erro
+  não atravessa a porta.
+- **Link de presentes** (`/api/convite/:código`): fica antes da checagem de
+  login, de propósito; o código (18 bytes aleatórios) é a chave, comparado
+  sem atalho. A reserva guarda só o hash do código de desfazer. A rota
+  pública devolve uma lista fechada de colunas (sem preço, observação ou
+  quem cadastrou), e o teste da API confere isso.

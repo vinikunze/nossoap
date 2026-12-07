@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { totais, porComodo, ordenar, estimadoTotal } from '../shared/resumo';
+import { totais, porComodo, ordenar, estimadoTotal, orcamentoDo, diferencaDaOpcao, quedaDePreco } from '../shared/resumo';
 import { normalizar, combina, linkValido, dominio } from '../shared/texto';
 import { formatar, formatarCompacto, centavosDosDigitos } from '../shared/dinheiro';
 import { sugestoesPara } from '../shared/sugestoes';
@@ -11,7 +11,8 @@ function item(p: Partial<Item> = {}): Item {
   return {
     id: n, comodo_id: 1, nome: `Item ${n}`, quantidade: 1, prioridade: 'logo', estimado_centavos: null,
     pago_centavos: null, link: null, obs: null, comprado: 0, comprado_em: null, criado_em: '2026-11-08T00:00:00Z',
-    largura_cm: null, altura_cm: null, profundidade_cm: null, foto: null, opcao_ativa: null, ...p,
+    largura_cm: null, altura_cm: null, profundidade_cm: null, foto: null, opcao_ativa: null,
+    conferido_em: null, conferido_erro: null, financas_id: null, presente: 0, ...p,
   };
 }
 const comprado = (p: Partial<Item> = {}) => item({ comprado: 1, comprado_em: '2026-11-08T12:00:00Z', ...p });
@@ -50,9 +51,9 @@ describe('totais', () => {
 
 describe('porComodo', () => {
   const comodos: Comodo[] = [
-    { id: 1, nome: 'Cozinha', icone: 'panela', ordem: 1, ativo: 1, area: null },
-    { id: 2, nome: 'Varanda', icone: 'flor', ordem: 2, ativo: 0, area: null },
-    { id: 3, nome: 'Quarto', icone: 'cama', ordem: 3, ativo: 1, area: null },
+    { id: 1, nome: 'Cozinha', icone: 'panela', ordem: 1, ativo: 1, area: null, orcamento_centavos: null },
+    { id: 2, nome: 'Varanda', icone: 'flor', ordem: 2, ativo: 0, area: null, orcamento_centavos: null },
+    { id: 3, nome: 'Quarto', icone: 'cama', ordem: 3, ativo: 1, area: null, orcamento_centavos: null },
   ];
   it('só cômodos ativos, na ordem, inclusive os vazios', () => {
     const r = porComodo(comodos, [item({ comodo_id: 1 }), comprado({ comodo_id: 1 }), item({ comodo_id: 2 })]);
@@ -406,5 +407,49 @@ describe('não cabe', () => {
     expect(r.ret.w).toBeCloseTo(1.0);
     expect(r.h).toBeCloseTo(0.9);
     expect(r.ret.z + r.ret.d).toBeLessThanOrEqual(sala.ret.z + sala.ret.d + 1e-9);
+  });
+});
+
+describe('orçamento por cômodo', () => {
+  const sala = { id: 7, orcamento_centavos: 500000 };
+  it('conta o pago dos comprados e o estimado × quantidade do que falta', () => {
+    const o = orcamentoDo(sala, [
+      comprado({ comodo_id: 7, pago_centavos: 200000 }),
+      item({ comodo_id: 7, estimado_centavos: 50000, quantidade: 2 }),
+      item({ comodo_id: 7 }),
+      item({ comodo_id: 8, estimado_centavos: 999999 }),
+    ])!;
+    expect(o.previsto_centavos).toBe(300000);
+    expect(o.sobra_centavos).toBe(200000);
+    expect(o.sem_preco).toBe(1);
+  });
+  it('acima do orçamento dá sobra negativa', () => {
+    expect(orcamentoDo(sala, [item({ comodo_id: 7, estimado_centavos: 600000 })])!.sobra_centavos).toBe(-100000);
+  });
+  it('sem orçamento: null', () => {
+    expect(orcamentoDo({ id: 7, orcamento_centavos: null }, [])).toBeNull();
+  });
+  it('a opção muda o total pela diferença, vezes a quantidade', () => {
+    expect(diferencaDaOpcao({ estimado_centavos: 100000, quantidade: 1, comprado: 0 }, 140000)).toBe(40000);
+    expect(diferencaDaOpcao({ estimado_centavos: 30000, quantidade: 4, comprado: 0 }, 25000)).toBe(-20000);
+    // Sem estimado, o item não estava no previsto: a opção entra inteira.
+    expect(diferencaDaOpcao({ estimado_centavos: null, quantidade: 2, comprado: 0 }, 10000)).toBe(20000);
+    expect(diferencaDaOpcao({ estimado_centavos: 100, quantidade: 1, comprado: 0 }, null)).toBeNull();
+    expect(diferencaDaOpcao({ estimado_centavos: 100, quantidade: 1, comprado: 1 }, 50)).toBeNull();
+  });
+});
+
+describe('queda de preço', () => {
+  const h = (...v: number[]) => v.map((preco_centavos) => ({ preco_centavos }));
+  it('baixou em relação ao preço anterior', () => {
+    expect(quedaDePreco(h(300000, 259900))).toEqual({ atual_centavos: 259900, antes_centavos: 300000, baixou_centavos: 40100, menor: true });
+  });
+  it('subiu, ficou igual ou só uma leitura: nada', () => {
+    expect(quedaDePreco(h(100, 200))).toBeNull();
+    expect(quedaDePreco(h(100))).toBeNull();
+    expect(quedaDePreco([])).toBeNull();
+  });
+  it('baixou mas já esteve mais barato', () => {
+    expect(quedaDePreco(h(200, 300, 250))!.menor).toBe(false);
   });
 });

@@ -200,3 +200,13 @@ export function enderecoPublico(v: unknown): URL | null {
   if (/^(\d+\.){3}\d+$/.test(h) || h.startsWith('[')) return null; // IP direto: não precisa, e evita rede interna
   return url;
 }
+
+/**
+ * Só o preço, do jeito mais barato: dados estruturados e etiquetas, sem varrer
+ * o texto da página. É o que a conferência automática usa (o plano gratuito
+ * dá 10 ms de processador por vez).
+ */
+export function lerPreco(html: string): number | null {
+  const p = jsonLd(html).find(ehProduto);
+  return (p ? precoDaOferta(p.offers) : null) ?? centavosDe(meta(html, ['product:price:amount', 'og:price:amount', 'price']));
+}
