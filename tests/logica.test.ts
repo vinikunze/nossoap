@@ -318,3 +318,39 @@ describe('arrumar a maquete', () => {
     expect(z).toBeLessThan(sala.ret.z + sala.ret.d);
   });
 });
+
+import { silhuetas, area as areaDoLaco } from '../src/lib/contorno';
+
+describe('contorno da foto (para virar sólido)', () => {
+  const mascara = (w: number, h: number, dentro: (x: number, y: number) => boolean) => {
+    const m = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) m[y * w + x] = dentro(x, y) ? 1 : 0;
+    return m;
+  };
+
+  it('um retângulo vira um contorno de 4 cantos, do tamanho certo', () => {
+    const s = silhuetas(mascara(20, 30, (x, y) => x >= 5 && x < 15 && y >= 2 && y < 28), 20, 30);
+    expect(s).toHaveLength(1);
+    expect(s[0].buracos).toHaveLength(0);
+    expect(s[0].fora.length).toBeLessThanOrEqual(8);
+    expect(Math.abs(areaDoLaco(s[0].fora))).toBeGreaterThan(10 * 26 * 0.9);
+    expect(Math.abs(areaDoLaco(s[0].fora))).toBeLessThan(10 * 26 * 1.05);
+  });
+
+  it('produto encostado na borda da foto também fecha', () => {
+    const s = silhuetas(mascara(10, 10, () => true), 10, 10);
+    expect(s).toHaveLength(1);
+    expect(Math.abs(areaDoLaco(s[0].fora))).toBeGreaterThan(80);
+  });
+
+  it('o vão no meio (entre as pernas da cadeira) vira buraco', () => {
+    const s = silhuetas(mascara(30, 30, (x, y) => x >= 3 && x < 27 && y >= 3 && y < 27 && !(x >= 10 && x < 20 && y >= 10 && y < 20)), 30, 30);
+    expect(s).toHaveLength(1);
+    expect(s[0].buracos).toHaveLength(1);
+  });
+
+  it('dois pedaços separados viram duas formas; um pixel solto é ignorado', () => {
+    const s = silhuetas(mascara(40, 20, (x, y) => (y >= 2 && y < 18 && ((x >= 2 && x < 15) || (x >= 22 && x < 38))) || (x === 18 && y === 0)), 40, 20);
+    expect(s).toHaveLength(2);
+  });
+});

@@ -23,6 +23,7 @@ import {
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
 import { enderecoFoto } from './api';
+import { silhuetas, type Ponto, type Silhueta } from './contorno';
 
 export interface InfoArea {
   id: AreaId;
@@ -773,41 +774,148 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
   // ---------- fotos dos produtos ----------
   //
-  // A foto (já sem fundo) vira um recorte de papelão em pé, no tamanho real,
-  // que gira para ficar sempre de frente para a câmera. No chão, uma sombra
-  // com a pegada do produto (largura × profundidade). Reconstruir um modelo
-  // 3D de verdade a partir de uma foto pediria um serviço de IA pago.
+  // A foto (já sem fundo) vira um sólido no tamanho real: o contorno do
+  // produto (src/lib/contorno.ts) ganha a profundidade dele, como um biscoito
+  // cortado com forminha. A foto vai na frente; as laterais esticam a cor da
+  // beirada da foto; atrás, a cor média do produto. Assim a geladeira vista de
+  // lado é uma geladeira, não uma placa. Um modelo 3D "de verdade", com as
+  // costas e os lados reais, só com um serviço de IA pago.
 
   const carregador = new THREE.TextureLoader();
-  const texturas = new Map<string, Promise<THREE.Texture>>();
-  function textura(url: string): Promise<THREE.Texture> {
-    let t = texturas.get(url);
-    if (!t) {
-      t = carregador.loadAsync(url).then((tx) => {
-        tx.colorSpace = THREE.SRGBColorSpace;
-        tx.anisotropy = 4;
-        return tx;
-      });
-      t.catch(() => texturas.delete(url));
-      texturas.set(url, t);
-    }
-    return t;
+  interface Forma {
+    silhuetas: Silhueta[];
+    /** Tamanho da grade das silhuetas. */
+    gw: number;
+    gh: number;
+    /** Foto com a cor da beirada "vazada" para o fundo: as laterais pegam a cor do produto, não o transparente. */
+    textura: THREE.Texture;
+    /** Cor média do produto, para as costas. */
+    media: THREE.Color;
+    /** Largura ÷ altura. */
+    prop: number;
   }
-  const sombraTex = (() => {
+  const formas = new Map<string, Promise<Forma>>();
+
+  function prepararForma(img: CanvasImageSource & { width: number; height: number }): Forma {
+    const prop = img.width / img.height || 1;
+    // Grade da silhueta: até 72 quadradinhos no lado maior.
+    const gw = Math.max(4, Math.round(prop >= 1 ? 72 : 72 * prop));
+    const gh = Math.max(4, Math.round(prop >= 1 ? 72 / prop : 72));
+    const pequena = document.createElement('canvas');
+    pequena.width = gw;
+    pequena.height = gh;
+    const cp = pequena.getContext('2d', { willReadFrequently: true })!;
+    cp.drawImage(img, 0, 0, gw, gh);
+    const alfa = cp.getImageData(0, 0, gw, gh).data;
+    const mascara = new Uint8Array(gw * gh);
+    for (let i = 0; i < gw * gh; i++) mascara[i] = alfa[i * 4 + 3] > 110 ? 1 : 0;
+    let s = silhuetas(mascara, gw, gh);
+    // Nada sobrou (foto toda transparente): vira um bloco do tamanho da foto.
+    if (!s.length) s = [{ fora: [[0, 0], [gw, 0], [gw, gh], [0, gh]], buracos: [] }];
+
+    // Textura: até 512 px, com a cor do produto escorrendo para o fundo.
+    const k = Math.min(1, 512 / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
     const c = document.createElement('canvas');
-    c.width = c.height = 64;
-    const ctx = c.getContext('2d')!;
-    const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(20,33,61,0.32)');
-    gr.addColorStop(0.7, 'rgba(20,33,61,0.12)');
-    gr.addColorStop(1, 'rgba(20,33,61,0)');
-    ctx.fillStyle = gr;
-    ctx.fillRect(0, 0, 64, 64);
-    return new THREE.CanvasTexture(c);
-  })();
-  const sombraMat = new THREE.MeshBasicMaterial({ map: sombraTex, transparent: true, depthWrite: false });
-  /** Recortes que giram para a câmera. */
-  const cartazes: THREE.Object3D[] = [];
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(img, 0, 0, w, h);
+    const dados = ctx.getImageData(0, 0, w, h);
+    const d = dados.data;
+    let soma = [0, 0, 0], n = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (d[i * 4 + 3] > 200) {
+        soma[0] += d[i * 4]; soma[1] += d[i * 4 + 1]; soma[2] += d[i * 4 + 2]; n++;
+      }
+    }
+    // Oito passadas de "sangria": pixel transparente vizinho do produto pega a cor dele.
+    const cheio = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) cheio[i] = d[i * 4 + 3] > 40 ? 1 : 0;
+    for (let passo = 0; passo < 8; passo++) {
+      const novos: number[] = [];
+      for (let p = 0; p < w * h; p++) {
+        if (cheio[p]) continue;
+        const x = p % w, y = (p - x) / w;
+        let r = 0, g = 0, b = 0, m = 0;
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+          if (q >= 0 && cheio[q]) { r += d[q * 4]; g += d[q * 4 + 1]; b += d[q * 4 + 2]; m++; }
+        }
+        if (m) { d[p * 4] = r / m; d[p * 4 + 1] = g / m; d[p * 4 + 2] = b / m; novos.push(p); }
+      }
+      for (const p of novos) cheio[p] = 1;
+    }
+    for (let i = 0; i < w * h; i++) d[i * 4 + 3] = 255;
+    ctx.putImageData(dados, 0, 0);
+    const textura = new THREE.CanvasTexture(c);
+    textura.colorSpace = THREE.SRGBColorSpace;
+    textura.anisotropy = 4;
+    const media = n ? new THREE.Color().setRGB(soma[0] / n / 255, soma[1] / n / 255, soma[2] / n / 255, THREE.SRGBColorSpace) : new THREE.Color(COR.branco);
+    return { silhuetas: s, gw, gh, textura, media, prop };
+  }
+
+  function forma(url: string): Promise<Forma> {
+    let f = formas.get(url);
+    if (!f) {
+      f = carregador.loadAsync(url).then((tx) => {
+        const forma = prepararForma(tx.image as HTMLImageElement);
+        tx.dispose();
+        return forma;
+      });
+      f.catch(() => formas.delete(url));
+      formas.set(url, f);
+    }
+    return f;
+  }
+
+  /** O sólido: silhueta da foto com largura w, altura h e profundidade d, frente para +z, base em y = 0. */
+  function solido(f: Forma, w: number, h: number, d: number, comprado: boolean): THREE.Mesh {
+    const ponto = ([x, y]: Ponto) => new THREE.Vector2((x / f.gw - 0.5) * w, (1 - y / f.gh) * h);
+    const shapes = f.silhuetas.map((s) => {
+      const shape = new THREE.Shape(s.fora.map(ponto));
+      shape.holes = s.buracos.map((b) => new THREE.Path(b.map(ponto)));
+      return shape;
+    });
+    const geo = new THREE.ExtrudeGeometry(shapes, { depth: d, bevelEnabled: false, steps: 1, curveSegments: 1 });
+    geo.translate(0, 0, -d / 2);
+    // Textura pela posição: a frente mostra a foto; nas laterais, cada ponto
+    // da beirada estica a cor dele para trás.
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h);
+    uv.needsUpdate = true;
+    // Grupos: cada tampa vem com as faces de trás e as da frente juntas; as de
+    // trás (z negativo) ganham o material das costas.
+    const grupos = geo.groups.slice();
+    geo.clearGroups();
+    for (const g of grupos) {
+      if (g.materialIndex === 0) {
+        const metade = g.count / 2;
+        const trasPrimeiro = pos.getZ(g.start) < 0;
+        geo.addGroup(g.start, metade, trasPrimeiro ? 2 : 0);
+        geo.addGroup(g.start + metade, metade, trasPrimeiro ? 0 : 2);
+      } else geo.addGroup(g.start, g.count, 1);
+    }
+    geo.computeVertexNormals();
+    // Falta comprar: meio transparente, com o contorno dourado dos fantasmas.
+    const extra = comprado ? {} : { transparent: true, opacity: 0.62, depthWrite: false };
+    const mats = [
+      new THREE.MeshStandardMaterial({ map: f.textura, roughness: 0.6, ...extra }),
+      new THREE.MeshStandardMaterial({ map: f.textura, roughness: 0.75, color: 0xe6e6e6, ...extra }),
+      new THREE.MeshStandardMaterial({ color: f.media.clone().multiplyScalar(0.85), roughness: 0.8, ...extra }),
+    ];
+    const mesh = new THREE.Mesh(geo, mats);
+    mesh.castShadow = comprado;
+    mesh.receiveShadow = true;
+    mesh.userData.descartar = true;
+    if (!comprado) {
+      const linhas = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), contorno);
+      linhas.raycast = () => {};
+      mesh.add(linhas);
+    }
+    return mesh;
+  }
+
   /** Muda a cada montagem: foto que chega atrasada de uma montagem velha é ignorada. */
   let geracao = 0;
 
@@ -816,67 +924,37 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   const tamanhoDo = (i: Item): Tamanho => ({ w: metros(i.largura_cm), h: metros(i.altura_cm), d: metros(i.profundidade_cm) });
 
   /**
-   * Recorte em pé. Tamanho: a altura informada (a largura sai da proporção
-   * da foto); sem altura, a largura; sem nenhuma, `t.h` de quem chamou.
-   * `caber` encolhe para caber numa prateleira ou gaveta.
+   * O produto da foto, em 3D, de frente para +z. Tamanho: a altura informada
+   * (a largura sai da proporção da foto); sem altura, a largura; sem nenhuma,
+   * a altura `t.h` de quem chamou. Profundidade: a informada, senão `t.d`,
+   * senão 60% da largura. `caber` encolhe para caber na prateleira ou gaveta.
    */
-  function cartaz(item: Item, t: Tamanho, comprado: boolean, caber?: { w: number; h: number }): THREE.Group {
+  function produto(item: Item, t: Tamanho, comprado: boolean, caber?: { w: number; h: number; d: number }): THREE.Group {
     const g = new THREE.Group();
-    const pe = new THREE.Group();
-    g.add(pe);
-    cartazes.push(pe);
     const minha = geracao;
-    textura(enderecoFoto(item)!).then((tx) => {
+    forma(enderecoFoto(item)!).then((f) => {
       if (parado || minha !== geracao) return;
-      const img = tx.image as { width: number; height: number };
-      const prop = img.width / img.height || 1;
-      let h = t.h ?? (t.w ? t.w / prop : caber ? caber.h : 0.4);
-      let w = h * prop;
+      let h = t.h ?? (t.w ? t.w / f.prop : caber ? caber.h : 0.4);
+      let w = h * f.prop;
+      let d = t.d ?? Math.min(w * 0.6, 0.6);
       if (caber) {
         const k = Math.min(1, caber.h / h, caber.w / w);
         h *= k;
         w *= k;
+        d = Math.min(d * k, caber.d);
       }
-      const mat = new THREE.MeshBasicMaterial({
-        map: tx, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide,
-        // Falta comprar: meio apagado, como os fantasmas.
-        opacity: comprado ? 1 : 0.72, depthWrite: comprado,
-      });
-      const plano = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-      plano.position.y = h / 2;
-      plano.userData.descartar = true;
-      pe.add(plano);
+      g.add(solido(f, w, h, Math.max(0.01, d), comprado));
       pedirQuadro();
     }).catch(() => {});
     return g;
   }
 
-  /** Sombra e pegada no chão (largura × profundidade); falta comprar ganha o contorno dourado. */
+  /** Pegada no chão (largura × profundidade): só o contorno dourado, para o que falta comprar. */
   function pegadaNoChao(g: THREE.Object3D, w: number, d: number, comprado: boolean) {
-    const s = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.2, d * 1.2), sombraMat);
-    s.rotation.x = -Math.PI / 2;
-    s.position.y = 0.004;
-    s.raycast = () => {};
-    g.add(s);
-    if (!comprado) {
-      const linha = retangulo(w, d, contorno);
-      linha.position.y = 0.006;
-      g.add(linha);
-    }
-  }
-
-  const posCartaz = new THREE.Vector3();
-  const giroPai = new THREE.Quaternion();
-  const eulerPai = new THREE.Euler();
-  function virarCartazes() {
-    if (!cartazes.length) return;
-    cena.updateMatrixWorld();
-    for (const c of cartazes) {
-      c.getWorldPosition(posCartaz);
-      c.parent!.getWorldQuaternion(giroPai);
-      eulerPai.setFromQuaternion(giroPai, 'YXZ');
-      c.rotation.y = Math.atan2(camera.position.x - posCartaz.x, camera.position.z - posCartaz.z) - eulerPai.y;
-    }
+    if (comprado) return;
+    const linha = retangulo(w, d, contorno);
+    linha.position.y = 0.006;
+    g.add(linha);
   }
 
   // Peças da lista: refeitas a cada atualização.
@@ -893,7 +971,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   function limpar(o: THREE.Object3D) {
     o.traverse((x) => {
       if (x instanceof THREE.Mesh || x instanceof THREE.Line) x.geometry.dispose();
-      if (x instanceof THREE.Mesh && x.userData.descartar) (x.material as THREE.Material).dispose();
+      if (x instanceof THREE.Mesh && x.userData.descartar) [x.material].flat().forEach((m) => m.dispose());
     });
   }
 
@@ -905,7 +983,6 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     tocaveis.length = 0;
     deParede.length = 0;
     moveis.length = 0;
-    cartazes.length = 0;
     geracao++;
     arrasto = null;
     estados.clear();
@@ -940,7 +1017,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
           chao.rotation.y = ROTACAO[lugar.frente ?? 'z+'];
           g.add(chao);
           pegadaNoChao(chao, larg, fundo, s === 'comprado');
-          g.add(cartaz(comFoto, { w: tam.w, h: tam.h ?? (tam.w ? undefined : p.h) }, s === 'comprado'));
+          chao.add(produto(comFoto, { w: tam.w, h: tam.h ?? (tam.w ? undefined : p.h), d: fundo }, s === 'comprado'));
         } else {
           g = construirPeca(lugar, mats);
           // Fora da lista: aparece como decoração, para o cômodo não ficar vazio.
@@ -994,7 +1071,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     chao.rotation.y = (rot * Math.PI) / 2;
     g.add(chao);
     pegadaNoChao(chao, larg, fundo, !!item.comprado);
-    g.add(cartaz(item, tam, !!item.comprado));
+    chao.add(produto(item, tam, !!item.comprado));
     g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada, nomeMovel: item.nome };
     lista.add(g);
     tocaveis.push(g);
@@ -1053,9 +1130,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
         const nivel = niveis[Math.floor(i / porNivel) % niveis.length];
         const camada = Math.floor(i / (porNivel * niveis.length));
         const resto = i % porNivel;
-        // Com foto: o recorte do produto, no tamanho real se couber.
+        // Com foto: o produto em 3D, no tamanho real se couber.
         const mini = item.foto
-          ? cartaz(item, tamanhoDo(item), !!item.comprado, { w: c * 0.95, h: nivel.hMax * 0.95 })
+          ? produto(item, tamanhoDo(item), !!item.comprado, { w: c * 0.95, h: nivel.hMax * 0.95, d: c * 0.95 })
           : miniatura(miniaturaDo(item.nome), c * 0.9, nivel.hMax, mats, item.nome);
         mini.position.set(
           -larg / 2 + ((resto % cols) + 0.5) * (larg / cols),
@@ -1191,8 +1268,8 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const g = new THREE.Group();
       g.position.set(x, ap.y + camada * 0.13, z);
       if (item.foto) {
-        // Com foto: o produto em pé, no tamanho real (até uns 45 cm).
-        g.add(cartaz(item, tamanhoDo(item), !!item.comprado, { w: passo * 1.6, h: 0.45 }));
+        // Com foto: o produto em 3D, no tamanho real (até uns 45 cm).
+        g.add(produto(item, tamanhoDo(item), !!item.comprado, { w: passo * 1.6, h: 0.45, d: passo * 0.9 }));
       } else {
         caixa(g, 0.15, 0.12, 0.15, mats.dourado);
         caixa(g, 0.155, 0.02, 0.155, mats.creme, 0, 0.05);
@@ -1433,7 +1510,6 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (controles.update()) continuar = true;
     if (animarModulos()) continuar = true;
     esconderParedesDaFrente();
-    virarCartazes();
     renderer.render(cena, camera);
     posicionarRotulos();
     if (continuar) pedirQuadro();
@@ -1759,8 +1835,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       tela.removeEventListener('pointerup', aoSoltarArrasto);
       tela.removeEventListener('pointercancel', aoSoltarArrasto);
       window.removeEventListener('keydown', aoTeclar);
-      for (const t of texturas.values()) t.then((tx) => tx.dispose()).catch(() => {});
-      sombraTex.dispose();
+      for (const f of formas.values()) f.then((x) => x.textura.dispose()).catch(() => {});
       cena.traverse((o) => {
         if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
           o.geometry.dispose();
