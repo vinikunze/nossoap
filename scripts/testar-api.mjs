@@ -3,6 +3,8 @@
 //   node scripts/testar-api.mjs
 // Cria dados de teste no banco LOCAL (.wrangler/). Nunca rode contra o remoto.
 
+import { execFileSync } from 'node:child_process';
+
 const BASE = process.env.BASE ?? 'http://localhost:5173';
 let ok = 0, falhou = 0;
 
@@ -181,6 +183,117 @@ const interno = await pedir('POST', 'ler-link', { url: 'http://localhost:8787/ad
 conferir('ler-link recusa endereço interno (400)', interno.status === 400, interno);
 const imgInterna = await fetch(`${BASE}/api/link-imagem?url=${encodeURIComponent('http://127.0.0.1/a.png')}`);
 conferir('link-imagem recusa endereço interno (400)', imgInterna.status === 400, imgInterna.status);
+
+// ---------- preço na loja ----------
+const sql = (q) => execFileSync('npx', ['wrangler', 'd1', 'execute', 'nosso-ap', '--local', '--command', q], { stdio: 'pipe' });
+const vigiado = await pedir('POST', 'itens', { chave: chave(), comodo_id: cozinha.id, nome: 'Air fryer teste', estimado_centavos: 50000, link: 'https://loja-que-nao-existe.invalid/air' });
+const conf = await pedir('POST', `itens/${vigiado.dados.id}/conferir-preco`);
+// Sem internet aqui: a leitura falha, mas fica registrada (e não derruba nada).
+conferir('conferir preço responde com o item', conf.status === 200 && conf.dados?.item?.id === vigiado.dados.id, conf);
+conferir('falha de leitura fica anotada no item', typeof conf.dados?.item?.conferido_erro === 'string' && !!conf.dados?.item?.conferido_em, conf.dados?.item);
+const semLinkP = await pedir('POST', `itens/${padrao.dados.id}/conferir-preco`);
+conferir('conferir sem link (400)', semLinkP.status === 400, semLinkP);
+sql(`INSERT INTO precos (item_id, preco_centavos, lido_em) VALUES (${vigiado.dados.id}, 52000, '2026-12-01T10:00:00Z'), (${vigiado.dados.id}, 45900, '2026-12-05T10:00:00Z')`);
+const comPrecos = await pedir('GET', 'dados');
+conferir('histórico de preço vem na lista', comPrecos.dados.precos?.filter((p) => p.item_id === vigiado.dados.id).length === 2, comPrecos.dados.precos);
+await pedir('PUT', `itens/${vigiado.dados.id}`, { ...vigiado.dados, nome: 'Air fryer teste (renomeada)' });
+conferir('editar sem trocar o link mantém o histórico', (await pedir('GET', 'dados')).dados.precos.filter((p) => p.item_id === vigiado.dados.id).length === 2);
+const opP = await pedir('POST', `itens/${vigiado.dados.id}/opcoes`, { nome: 'Outra air fryer', link: 'https://outra.invalid/b', preco_centavos: 39900 });
+sql(`INSERT INTO precos (opcao_id, preco_centavos, lido_em) VALUES (${opP.dados.id}, 41000, '2026-12-02T10:00:00Z'), (${opP.dados.id}, 39900, '2026-12-06T10:00:00Z')`);
+await pedir('POST', `opcoes/${opP.dados.id}/escolher`);
+const aposP = (await pedir('GET', 'dados')).dados.precos;
+conferir('“é essa” leva o histórico da opção para o item', aposP.filter((p) => p.item_id === vigiado.dados.id).map((p) => p.preco_centavos).join() === '41000,39900' && !aposP.some((p) => p.opcao_id === opP.dados.id), aposP);
+await pedir('PUT', `itens/${vigiado.dados.id}`, { ...vigiado.dados, link: 'https://terceira.invalid/c' });
+const trocou = await pedir('GET', 'dados');
+conferir('trocar o link apaga o histórico do produto antigo', !trocou.dados.precos.some((p) => p.item_id === vigiado.dados.id), trocou.dados.precos);
+conferir('e zera o "conferido"', trocou.dados.itens.find((i) => i.id === vigiado.dados.id)?.conferido_em === null);
+
+// ---------- orçamento por cômodo ----------
+const orc = await pedir('PATCH', `comodos/${cozinha.id}`, { orcamento_centavos: 500000 });
+conferir('define orçamento do cômodo', orc.dados?.orcamento_centavos === 500000, orc);
+const mesmoNome = await pedir('PATCH', `comodos/${cozinha.id}`, { nome: cozinha.nome });
+conferir('editar outra coisa não apaga o orçamento', mesmoNome.dados?.orcamento_centavos === 500000, mesmoNome);
+const orcRuim = await pedir('PATCH', `comodos/${cozinha.id}`, { orcamento_centavos: -5 });
+conferir('orçamento negativo (400)', orcRuim.status === 400, orcRuim);
+const semOrc = await pedir('PATCH', `comodos/${cozinha.id}`, { orcamento_centavos: null });
+conferir('tira o orçamento', semOrc.dados?.orcamento_centavos === null, semOrc);
+
+// ---------- Nossas Finanças (precisa do financas-casal rodando local, ex.: porta 5174) ----------
+const opcoesFin = await pedir('GET', 'financas');
+if (opcoesFin.status === 200) {
+  conferir('busca categorias e cartões do Finanças', Array.isArray(opcoesFin.dados.categorias) && Array.isArray(opcoesFin.dados.cartoes) && /^\d{4}-\d\d-\d\d$/.test(opcoesFin.dados.hoje), opcoesFin.dados);
+  const casa = opcoesFin.dados.categorias.find((c) => c.nome === 'Casa');
+  const naoComprado = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { quem: 'vinicius', forma: 'pix', valor_centavos: 100, data: opcoesFin.dados.hoje });
+  conferir('não lança item não comprado (400)', naoComprado.status === 400, naoComprado);
+  await pedir('POST', `itens/${vigiado.dados.id}/comprar`, { pago_centavos: 45900 });
+  const semCategoria = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { quem: 'vinicius', forma: 'pix', valor_centavos: 45900, data: opcoesFin.dados.hoje });
+  conferir('o Finanças exige categoria e a recusa chega aqui (400)', semCategoria.status === 400 && /categoria/i.test(semCategoria.dados?.erro ?? ''), semCategoria);
+  const semQuem = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { forma: 'pix', valor_centavos: 45900, data: opcoesFin.dados.hoje });
+  conferir('exige quem pagou (400)', semQuem.status === 400, semQuem);
+  const credSemCartao = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { quem: 'sofia', forma: 'credito', cartao_id: 999999, valor_centavos: 45900, data: opcoesFin.dados.hoje, categoria_id: casa?.id });
+  conferir('erro do Finanças chega com a mensagem dele (400)', credSemCartao.status === 400 && /cart/i.test(credSemCartao.dados?.erro ?? ''), credSemCartao);
+  const lancou = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { quem: 'vinicius', forma: 'pix', valor_centavos: 45900, data: opcoesFin.dados.hoje, categoria_id: casa?.id ?? null });
+  conferir('lança no Finanças e guarda o id', lancou.status === 200 && Number.isInteger(lancou.dados?.financas_id), lancou);
+  const deNovo = await pedir('POST', `itens/${vigiado.dados.id}/financas`, { quem: 'vinicius', forma: 'pix', valor_centavos: 45900, data: opcoesFin.dados.hoje });
+  conferir('não lança duas vezes (409)', deNovo.status === 409, deNovo);
+  await pedir('POST', `itens/${vigiado.dados.id}/desfazer`);
+  const desfeito = await pedir('GET', `itens/${vigiado.dados.id}`);
+  conferir('desfazer a compra mantém o vínculo com o lançamento', desfeito.dados?.financas_id === lancou.dados?.financas_id, desfeito.dados);
+  // Do lado de lá: o lançamento existe, com quem pagou e a chave do item.
+  const la = execFileSync('npx', ['wrangler', 'd1', 'execute', 'financas-casal', '--local', '--json', '--command',
+    `SELECT valor_centavos, descricao, forma, categoria_id, chave FROM lancamentos WHERE id = ${lancou.dados.financas_id}`],
+    { cwd: process.env.FINANCAS_DIR ?? '../assessor-do-casal/app', stdio: 'pipe' }).toString();
+  const linha = JSON.parse(la)[0].results[0];
+  conferir('no Finanças: valor, descrição, forma, categoria e chave certos', linha?.valor_centavos === 45900 && linha?.descricao === 'Air fryer teste'
+    && linha?.forma === 'pix' && linha?.categoria_id === (casa?.id ?? null) && linha?.chave === `nossoap-item-${vigiado.dados.id}`, linha);
+} else {
+  conferir('sem o Finanças rodando, avisa (502/503)', opcoesFin.status === 502 || opcoesFin.status === 503, opcoesFin);
+  console.log('  (pulando o resto do Finanças: rode o financas-casal local junto para testar)');
+}
+
+// ---------- lista de presentes ----------
+const presenteA = await pedir('POST', 'itens', { chave: chave(), comodo_id: cozinha.id, nome: 'Jogo de panelas', estimado_centavos: 70000, obs: 'segredo do casal', link: 'https://loja.invalid/panelas', presente: 1 });
+conferir('cria item marcado como presente', presenteA.dados?.presente === 1, presenteA.dados);
+const naoPresente = padrao.dados.id;
+const presenteComprado = await pedir('POST', 'itens', { chave: chave(), comodo_id: cozinha.id, nome: 'Liquidificador', presente: 1 });
+await pedir('POST', `itens/${presenteComprado.dados.id}/comprar`, { pago_centavos: 10000 });
+conferir('sem link criado: nenhum código', (await pedir('GET', 'presentes/link')).dados?.codigo === null);
+const ruim = await pedir('GET', 'convite/um-codigo-qualquer-que-nao-existe');
+conferir('código errado (404)', ruim.status === 404, ruim);
+const lk = await pedir('POST', 'presentes/link');
+const cod = lk.dados?.codigo;
+conferir('cria o link', typeof cod === 'string' && cod.length >= 20, lk);
+const lista = await pedir('GET', `convite/${cod}`);
+conferir('a família vê o presente', lista.dados?.itens?.some((i) => i.id === presenteA.dados.id), lista);
+conferir('não vê item que não é presente nem já comprado', !lista.dados.itens.some((i) => i.id === naoPresente || i.id === presenteComprado.dados.id), lista.dados.itens);
+const vistoA = lista.dados.itens.find((i) => i.id === presenteA.dados.id);
+conferir('não vê preço nem observação', !JSON.stringify(lista.dados).match(/centavos|segredo|obs|criado_por/), vistoA);
+const naoPode = await pedir('POST', `convite/${cod}/reservar`, { item_id: naoPresente, nome: 'Tia' });
+conferir('não reserva item fora da lista (404)', naoPode.status === 404, naoPode);
+const semNome = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: '  ' });
+conferir('reserva exige nome (400)', semNome.status === 400, semNome);
+const res = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'Tia Ana', recado: 'na cor cinza' });
+conferir('reserva (201) e devolve código para desfazer', res.status === 201 && typeof res.dados?.codigo === 'string', res);
+const outra = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'Primo' });
+conferir('o mesmo presente não é reservado duas vezes (409)', outra.status === 409, outra);
+const visto2 = (await pedir('GET', `convite/${cod}`)).dados.itens.find((i) => i.id === presenteA.dados.id);
+conferir('para os outros aparece reservado, sem o nome', visto2?.reservado === 1 && !JSON.stringify(visto2).includes('Ana'), visto2);
+const casalVe = (await pedir('GET', 'dados')).dados.reservas?.find((r) => r.item_id === presenteA.dados.id);
+conferir('o casal vê quem vai dar e o recado', casalVe?.nome === 'Tia Ana' && casalVe?.recado === 'na cor cinza', casalVe);
+const desfRuim = await pedir('POST', `convite/${cod}/desfazer`, { item_id: presenteA.dados.id, codigo: 'errado' });
+conferir('desfazer com código errado (404)', desfRuim.status === 404, desfRuim);
+const desfReserva = await pedir('POST', `convite/${cod}/desfazer`, { item_id: presenteA.dados.id, codigo: res.dados.codigo });
+conferir('desfaz com o código certo', desfReserva.status === 200, desfReserva);
+await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'Vó' });
+await pedir('DELETE', `itens/${presenteA.dados.id}/reserva`);
+conferir('o casal tira a reserva', !(await pedir('GET', 'dados')).dados.reservas.some((r) => r.item_id === presenteA.dados.id));
+const foraDeOrigem = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'X' }, { origin: 'https://malicioso.example' });
+conferir('reserva de outro site é recusada (403)', foraDeOrigem.status === 403, foraDeOrigem);
+const lk2 = await pedir('POST', 'presentes/link');
+conferir('trocar o link: o antigo para de abrir', lk2.dados.codigo !== cod && (await pedir('GET', `convite/${cod}`)).status === 404);
+await pedir('DELETE', 'presentes/link');
+conferir('desligar o link', (await pedir('GET', `convite/${lk2.dados.codigo}`)).status === 404);
+for (const i of [presenteA.dados.id, presenteComprado.dados.id, vigiado.dados.id]) await pedir('DELETE', `itens/${i}`);
 
 // Limpeza
 for (const i of [id, padrao.dados.id]) await pedir('DELETE', `itens/${i}`);

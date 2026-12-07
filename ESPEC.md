@@ -179,6 +179,62 @@ redesenhada em metros em `shared/planta.ts`.
     navegador; aí o app avisa e o resto é à mão. Não dá para saber de antemão
     quais funcionam: só testando com o link de verdade.
 
+## Preço, orçamento, Nossas Finanças e presentes (pedido do Vini, 07/12/2026)
+
+- **Acompanhar o preço.** Cada item não comprado (e cada opção dele) com link
+  tem o preço da loja lido de tempos em tempos. Só se guarda quando muda
+  (tabela `precos`). Na lista aparece o selo **"baixou R$ X"** (contra o preço
+  anterior), o Início ganha a seção **"Baixou na loja"**, e no item a caixa
+  **"Preço na loja"** mostra o último preço, as mudanças, "Conferir agora" e
+  "Usar como preço estimado". Trocar o link apaga o histórico (é outro
+  produto); "É essa" leva o histórico da opção para o item.
+  - **Sem agendamento.** O plano gratuito tem 5 agendamentos (cron) por
+    conta, e passar disso faz a publicação falhar. Em vez disso, cada vez
+    que o app abre, o servidor confere **2 links** que não são lidos há mais
+    de 20 horas, depois de responder (não atrasa a tela). Com o app aberto
+    algumas vezes por dia, uma lista de dezenas de links gira em um ou dois
+    dias. Cada link é "reservado" antes de ler, para duas aberturas
+    simultâneas não lerem o mesmo.
+  - Lê só o preço dos dados para o Google (JSON-LD) ou da etiqueta
+    `product:price`. **Não** chuta preço solto no texto: "De R$ 3.000 por
+    R$ 2.500" daria alarme falso.
+  - Loja que bloqueia leitura automática fica com o erro anotado ("Última
+    tentativa: …") e o app segue tentando no próximo ciclo.
+- **Orçamento por cômodo.** Na tela do cômodo, "Definir orçamento". O
+  previsto é o **pago** dos comprados + o **estimado × quantidade** do que
+  falta; itens sem preço ficam de fora (e o app diz quantos). Barra verde ou
+  vermelha, "Cabe: sobram R$ X" ou "R$ X acima do orçamento". O cartão do
+  cômodo no Início diz o mesmo. No provador (maquete e formulário), cada
+  opção mostra quanto muda o total do cômodo ("+R$ 1.000,00 no cômodo") e a
+  opção provada diz "Escolhendo “Mesa Tora”, Sala fica R$ 400 acima do
+  orçamento" (ou quanto ainda sobra).
+- **Ligado ao Nossas Finanças.** Ao marcar comprado, "Lançar também no Nossas
+  Finanças": quem pagou (Vinícius ou Sophia), Pix/crédito/débito/dinheiro/
+  boleto, cartão e parcelas no crédito, categoria (padrão "Casa") e data. O
+  app lembra se vocês costumam lançar. Item já comprado tem o botão no
+  formulário. Vai como **saída paga** no Finanças, com as regras dele (no
+  crédito, as parcelas caem nas faturas certas: a conta é a do Finanças, não
+  copiada aqui).
+  - **Como os dois conversam:** uma porta interna da Cloudflare (*service
+    binding*), a classe `NossoAp` exportada pelo `financas-casal`. Não tem
+    endereço público e não passa pelo login de lá.
+  - **Sem lançamento duplo:** a chave do lançamento é `nossoap-item-<id>`, e
+    o item guarda o id do lançamento (`itens.financas_id`).
+  - **Desfazer a compra não apaga o lançamento.** Dinheiro só se mexe no
+    Finanças; o app avisa. Mudar o valor pago depois também não muda lá.
+- **Lista de presentes.** No item, "Pode ser presente". Em Ajustes, "Criar
+  link da lista de presentes": `/presentes/<código>`. Quem abre vê só os
+  itens marcados e ainda não comprados, por cômodo: nome, quantidade, foto e
+  link da loja. **Sem preço, sem observação, sem o resto da lista.** Toca em
+  "Eu dou esse", põe o nome (e um recado, se quiser) e o item fica separado:
+  para os outros aparece "Alguém já vai dar", sem o nome. O código para
+  desfazer fica no aparelho de quem reservou. O casal vê quem vai dar o quê
+  (selo na lista, no formulário e em Ajustes) e pode tirar uma reserva.
+  "Trocar o link" invalida o antigo na hora; "Desligar" fecha a lista.
+  - Se o **Access** voltar a ser ligado no Worker, precisa de uma regra de
+    exceção (*bypass*) para `/presentes/*` e `/api/convite/*`, senão a
+    família cai no login.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero
@@ -233,9 +289,6 @@ no app de finanças.
 
 ## Fora do escopo (por enquanto)
 
-- Integração com o app de finanças (lançar o gasto lá ao marcar comprado).
-  Os apps ficam separados; dá para ligar depois.
-- Marcar presentes recebidos (chá de casa nova).
 - Inspirações / itens "em dúvida".
 - IA, WhatsApp, notificações.
 

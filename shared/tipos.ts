@@ -18,6 +18,8 @@ export interface Comodo {
   ativo: number;
   /** Cômodo da planta 3D (ver shared/planta.ts). null = sem maquete. */
   area: string | null;
+  /** Quanto querem gastar neste cômodo (total). null = sem orçamento. */
+  orcamento_centavos: number | null;
 }
 
 export interface Item {
@@ -43,6 +45,13 @@ export interface Item {
   foto: string | null;
   /** Opção sendo provada na maquete (ver Opcao). null = o próprio item. */
   opcao_ativa: number | null;
+  /** Última vez que o preço na loja foi lido (e o erro, se não deu). */
+  conferido_em: string | null;
+  conferido_erro: string | null;
+  /** Id do lançamento no Nossas Finanças, se a compra já foi lançada lá. */
+  financas_id: number | null;
+  /** 1 = aparece no link da lista de presentes. */
+  presente: number;
   /** Só na tela: a maquete mostra a foto desta outra origem (a da opção provada). */
   foto_url?: string | null;
 }
@@ -61,6 +70,43 @@ export interface Opcao {
   obs: string | null;
   criado_em: string;
   foto: string | null;
+  conferido_em: string | null;
+  conferido_erro: string | null;
+}
+
+/** Um preço lido na página da loja. Só se grava quando muda. */
+export interface Preco {
+  item_id: number | null;
+  opcao_id: number | null;
+  preco_centavos: number;
+  lido_em: string;
+}
+
+/** Alguém do link de presentes disse "eu dou esse". */
+export interface Reserva {
+  item_id: number;
+  nome: string;
+  recado: string | null;
+  criado_em: string;
+}
+
+/** O que o link público de presentes mostra de cada item: sem preço, sem observação. */
+export interface Presente {
+  id: number;
+  nome: string;
+  quantidade: number;
+  link: string | null;
+  comodo: string;
+  icone: string;
+  foto: string | null;
+  reservado: number;
+}
+
+/** Categorias e cartões do Nossas Finanças, para o formulário de lançar. */
+export interface OpcoesFinancas {
+  categorias: { id: number; nome: string; icone: string }[];
+  cartoes: { id: number; nome: string; titular: string | null; final: string | null; principal: number }[];
+  hoje: string;
 }
 
 /** O que a API conseguiu ler da página de um produto. */

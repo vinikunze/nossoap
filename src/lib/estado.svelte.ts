@@ -1,7 +1,7 @@
 // Estado compartilhado entre as telas. A lista inteira fica na memória:
 // cada mudança atualiza aqui na hora, sem recarregar tudo do servidor.
 
-import type { Comodo, Item, Layout, Opcao } from '../../shared/tipos';
+import type { Comodo, Item, Layout, Opcao, Preco, Reserva } from '../../shared/tipos';
 import { api } from './api';
 
 class Estado {
@@ -14,6 +14,10 @@ class Estado {
   layout = $state<Record<string, Layout>>({});
   /** Candidatos de cada item (o provador). */
   opcoes = $state<Opcao[]>([]);
+  /** Preços lidos nas lojas (só as mudanças), do mais antigo para o mais novo. */
+  precos = $state<Preco[]>([]);
+  /** Presentes que alguém do link disse que vai dar. */
+  reservas = $state<Reserva[]>([]);
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
@@ -42,6 +46,21 @@ class Estado {
     this.itens = dados.itens;
     this.layout = Object.fromEntries((dados.layout ?? []).map((l) => [l.chave, l]));
     this.opcoes = dados.opcoes ?? [];
+    this.precos = dados.precos ?? [];
+    this.reservas = dados.reservas ?? [];
+  }
+
+  precosDo(tipo: 'item' | 'opcao', id: number): Preco[] {
+    return this.precos.filter((p) => (tipo === 'item' ? p.item_id : p.opcao_id) === id);
+  }
+
+  /** Troca o histórico de um item ou opção pelo que o servidor devolveu. */
+  trocarPrecos(tipo: 'item' | 'opcao', id: number, novos: Preco[]) {
+    this.precos = [...this.precos.filter((p) => (tipo === 'item' ? p.item_id : p.opcao_id) !== id), ...novos];
+  }
+
+  reservaDo(itemId: number): Reserva | undefined {
+    return this.reservas.find((r) => r.item_id === itemId);
   }
 
   opcoesDo(itemId: number): Opcao[] {
@@ -132,8 +151,12 @@ class Estado {
   /** Desmarca o comprado, com aviso. Usado pela lista e pelo formulário. */
   async desfazer(item: Item) {
     try {
+      const lancado = this.itens.find((x) => x.id === item.id)?.financas_id ?? item.financas_id;
       this.guardar(await api.desfazer(item.id));
-      this.avisar(`“${item.nome}” voltou para a lista.`);
+      // O lançamento no Nossas Finanças não é apagado daqui: dinheiro só se mexe lá.
+      this.avisar(lancado
+        ? `“${item.nome}” voltou para a lista. O lançamento no Nossas Finanças continua lá: apague por lá se não valeu.`
+        : `“${item.nome}” voltou para a lista.`);
     } catch (e) {
       this.erro(e);
     }

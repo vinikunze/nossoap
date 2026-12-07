@@ -6,7 +6,7 @@
   import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes } from '@lucide/svelte';
   import type { AreaId, Conflito } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
-  import { totais } from '../../shared/resumo';
+  import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
   import type { InfoArea, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
   import { nomeDaPrioridade, type Item } from '../../shared/tipos';
@@ -195,6 +195,10 @@
     <section class="provador3d">
       <h3><Shapes size={16} /> Provador</h3>
       {#each provador as { item, opcoes } (item.id)}
+        {@const c = estado.comodo(item.comodo_id)}
+        {@const orc = c ? orcamentoDo(c, estado.itens) : null}
+        {@const provada = opcoes.find((o) => o.id === item.opcao_ativa)}
+        {@const difAtiva = provada ? diferencaDaOpcao(item, provada.preco_centavos) : null}
         <div class="provar" role="group" aria-label="Opções de {item.nome}">
           <button class="qual" onclick={() => abrirItem(item.id)}>{item.nome}</button>
           <div class="fichas">
@@ -202,11 +206,23 @@
               Atual{#if item.estimado_centavos}<small class="num">{formatar(item.estimado_centavos)}</small>{/if}
             </button>
             {#each opcoes as o (o.id)}
+              {@const dif = diferencaDaOpcao(item, o.preco_centavos)}
               <button aria-pressed={item.opcao_ativa === o.id} onclick={() => estado.provar(item, o.id)} title={o.nome}>
-                <span class="o">{o.nome}</span>{#if o.preco_centavos}<small class="num">{formatar(o.preco_centavos)}</small>{/if}
+                <span class="o">{o.nome}</span>{#if o.preco_centavos}<small class="num">{formatar(o.preco_centavos)}</small>{/if}{#if dif}<small class="num dif">{`${dif > 0 ? '+' : '−'}${formatar(Math.abs(dif))} no cômodo`}</small>{/if}
               </button>
             {/each}
           </div>
+          {#if provada && difAtiva !== null && c}
+            <small class="efeito" class:acima={orc !== null && orc.sobra_centavos - difAtiva < 0}>
+              {#if orc}
+                {orc.sobra_centavos - difAtiva < 0
+                  ? `Escolhendo “${provada.nome}”, ${c.nome} fica ${formatar(difAtiva - orc.sobra_centavos)} acima do orçamento.`
+                  : `Escolhendo “${provada.nome}”, ${c.nome} ainda tem ${formatar(orc.sobra_centavos - difAtiva)} de folga no orçamento.`}
+              {:else if difAtiva !== 0}
+                Escolhendo “{provada.nome}”, {c.nome} fica {formatar(Math.abs(difAtiva))} {difAtiva > 0 ? 'mais cara' : 'mais barata'}. Definam um orçamento no cômodo para ver se cabe.
+              {/if}
+            </small>
+          {/if}
         </div>
       {/each}
     </section>
@@ -381,6 +397,9 @@
   .fichas small { font-size: var(--fs-100); color: var(--texto-3); font-weight: var(--fw-normal); }
   .fichas button[aria-pressed='true'] { background: var(--marinho); border-color: var(--marinho); color: #fff; }
   .fichas button[aria-pressed='true'] small { color: var(--dourado-claro); }
+  .fichas small { white-space: nowrap; }
+  .efeito { font-size: var(--fs-200); color: var(--verde); font-weight: var(--fw-medium); }
+  .efeito.acima { color: var(--vermelho); }
 
   /* O que tem dentro do armário ou gaveta aberto. */
   .dentro { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4) var(--esp-4); display: grid; gap: var(--esp-2); }

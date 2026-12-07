@@ -77,3 +77,79 @@ export function ordenar(itens: Item[]): Item[] {
     return a.nome.localeCompare(b.nome, 'pt-BR');
   });
 }
+
+// ---------- orçamento por cômodo ----------
+
+/** O que o item vai custar: o pago, se comprado; senão o estimado × quantidade. */
+export function previstoDoItem(i: Item): number | null {
+  return i.comprado ? (i.pago_centavos ?? 0) : estimadoTotal(i);
+}
+
+export interface Orcamento {
+  orcamento_centavos: number;
+  /** Já pago + estimado do que falta. */
+  previsto_centavos: number;
+  /** Orçamento − previsto. Negativo = acima do orçamento. */
+  sobra_centavos: number;
+  /** Itens sem preço: o previsto pode estar subestimado. */
+  sem_preco: number;
+}
+
+/** Como o cômodo está em relação ao orçamento. null se ele não tem orçamento. */
+export function orcamentoDo(c: Pick<Comodo, 'id' | 'orcamento_centavos'>, itens: Item[]): Orcamento | null {
+  if (c.orcamento_centavos === null) return null;
+  let previsto = 0, semPreco = 0;
+  for (const i of itens) {
+    if (i.comodo_id !== c.id) continue;
+    const p = previstoDoItem(i);
+    if (p === null) semPreco++;
+    else previsto += p;
+  }
+  return {
+    orcamento_centavos: c.orcamento_centavos,
+    previsto_centavos: previsto,
+    sobra_centavos: c.orcamento_centavos - previsto,
+    sem_preco: semPreco,
+  };
+}
+
+/**
+ * Quanto escolher esta opção muda o total do cômodo: preço da opção menos o
+ * estimado do item, vezes a quantidade. Item sem estimado não entra no
+ * previsto, então a opção soma inteira. Opção sem preço: null (não dá para saber).
+ */
+export function diferencaDaOpcao(
+  i: Pick<Item, 'estimado_centavos' | 'quantidade' | 'comprado'>,
+  precoOpcao: number | null,
+): number | null {
+  if (precoOpcao === null || i.comprado) return null;
+  return (precoOpcao - (i.estimado_centavos ?? 0)) * i.quantidade;
+}
+
+// ---------- preço na loja ----------
+
+export interface Queda {
+  atual_centavos: number;
+  antes_centavos: number;
+  /** Quanto baixou (positivo). */
+  baixou_centavos: number;
+  /** É o menor preço já visto neste link. */
+  menor: boolean;
+}
+
+/**
+ * Se o último preço lido é menor que o anterior. O histórico só guarda
+ * mudanças, então "anterior" é o preço que valia antes desta queda.
+ */
+export function quedaDePreco(historico: { preco_centavos: number }[]): Queda | null {
+  if (historico.length < 2) return null;
+  const atual = historico[historico.length - 1].preco_centavos;
+  const antes = historico[historico.length - 2].preco_centavos;
+  if (atual >= antes) return null;
+  return {
+    atual_centavos: atual,
+    antes_centavos: antes,
+    baixou_centavos: antes - atual,
+    menor: historico.every((p) => p.preco_centavos >= atual),
+  };
+}

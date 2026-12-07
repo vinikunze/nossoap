@@ -1,10 +1,11 @@
 <script lang="ts">
   // Uma linha da lista. O círculo marca como comprado (ou desfaz);
   // o resto da linha abre o item para editar.
-  import { Check, ExternalLink } from '@lucide/svelte';
+  import { Check, ExternalLink, Gift, TrendingDown } from '@lucide/svelte';
   import type { Item } from '../../shared/tipos';
   import { nomeDaPrioridade } from '../../shared/tipos';
-  import { estimadoTotal } from '../../shared/resumo';
+  import { estimadoTotal, quedaDePreco } from '../../shared/resumo';
+  import { formatar } from '../../shared/dinheiro';
   import { dominio } from '../../shared/texto';
   import { estado } from './estado.svelte';
   import { enderecoFoto } from './api';
@@ -14,6 +15,8 @@
 
   const total = $derived(item.comprado ? item.pago_centavos : estimadoTotal(item));
   const comodo = $derived(mostrarComodo ? estado.comodo(item.comodo_id)?.nome : undefined);
+  const queda = $derived(item.comprado ? null : quedaDePreco(estado.precosDo('item', item.id)));
+  const reserva = $derived(item.comprado ? undefined : estado.reservaDo(item.id));
 
   function alternar() {
     if (item.comprado) estado.desfazer(item);
@@ -43,6 +46,14 @@
         <span class="selo essencial">{nomeDaPrioridade(item.prioridade)}</span>
       {:else if item.prioridade === 'um_dia'}
         <span class="selo">{nomeDaPrioridade(item.prioridade)}</span>
+      {/if}
+      {#if queda}
+        <span class="selo baixou" title="Era {formatar(queda.antes_centavos)} na loja">
+          <TrendingDown size={13} aria-hidden="true" /> baixou {formatar(queda.baixou_centavos)}
+        </span>
+      {/if}
+      {#if reserva}
+        <span class="selo presente"><Gift size={13} aria-hidden="true" /> {reserva.nome} vai dar</span>
       {/if}
       {#if comodo}<span>{comodo}</span>{/if}
       {#if item.link}<span>{dominio(item.link)}</span>{/if}
@@ -115,6 +126,9 @@
     color: var(--texto-3);
   }
   .meta:empty { display: none; }
+  .selo.baixou { background: var(--verde-suave); color: var(--verde); }
+  .selo.presente { background: var(--dourado-suave); color: var(--dourado-texto); }
+  .selo :global(svg) { vertical-align: -2px; }
   .valor { flex: none; font-size: var(--fs-300); font-weight: var(--fw-semi); padding-left: var(--esp-2); }
   .feito .valor { color: var(--texto-3); font-weight: var(--fw-medium); }
   .sem { font-size: var(--fs-200); font-weight: var(--fw-normal); color: var(--texto-3); }

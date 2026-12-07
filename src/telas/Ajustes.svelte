@@ -6,6 +6,7 @@
   import { api } from '../lib/api';
   import Icone, { NOMES_ICONES } from '../lib/Icone.svelte';
   import { AREAS } from '../../shared/planta';
+  import LinkPresentes from '../lib/LinkPresentes.svelte';
 
   // id do cômodo aberto para editar; 0 = criando um novo.
   let aberto = $state<number | null>(null);
@@ -172,6 +173,11 @@
       {/each}
     </ul>
   {/if}
+</section>
+
+<section>
+  <h2 class="secao">Lista de presentes</h2>
+  <LinkPresentes />
 </section>
 
 <section>

@@ -59,12 +59,23 @@
       precisaEntrar = true;
       estado.gaveta = null;
     };
+    // Voltou para o app depois de um tempo: busca a lista de novo, para ver
+    // o que o outro mudou, reservas de presente e preços conferidos. Não com
+    // uma gaveta aberta, para não mexer no que estão vendo.
+    let ultimaCarga = Date.now();
+    const aoVoltar = () => {
+      if (document.visibilityState !== 'visible' || !pronto || estado.gaveta || Date.now() - ultimaCarga < 60_000) return;
+      ultimaCarga = Date.now();
+      estado.carregar().catch(() => {});
+    };
     window.addEventListener('hashchange', aoMudar);
     window.addEventListener(PRECISA_ENTRAR, aoPrecisarEntrar);
+    document.addEventListener('visibilitychange', aoVoltar);
     carregar();
     return () => {
       window.removeEventListener('hashchange', aoMudar);
       window.removeEventListener(PRECISA_ENTRAR, aoPrecisarEntrar);
+      document.removeEventListener('visibilitychange', aoVoltar);
     };
   });
 

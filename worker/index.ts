@@ -12,11 +12,19 @@ import {
 } from './acesso';
 import { AREAS, LARGURA, FUNDO } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
-import { lerProduto, enderecoPublico } from './link';
+import { lerProduto, lerPreco, enderecoPublico } from './link';
+
+/** A porta interna do Nossas Finanças (classe NossoAp do worker financas-casal). */
+interface Financas {
+  opcoes(): Promise<{ categorias: unknown[]; cartoes: unknown[]; hoje: string }>;
+  lancar(d: Record<string, unknown>, quem: 'vinicius' | 'sofia'): Promise<{ ok: true; id: number; repetido: boolean } | { ok: false; erro: string }>;
+}
 
 interface Env {
   DB: D1Database;
   EMAILS_PERMITIDOS: string;
+  /** Service binding para o financas-casal. Sem ele, o botão de lançar avisa. */
+  FINANCAS?: Financas;
 }
 
 interface AccessCtx {
@@ -27,9 +35,11 @@ const PRIORIDADES: Prioridade[] = ['essencial', 'logo', 'um_dia'];
 
 const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centavos, pago_centavos,
   link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm, opcao_ativa,
+  conferido_em, conferido_erro, financas_id, presente,
   (SELECT atualizado_em FROM fotos f WHERE f.item_id = itens.id) AS foto`;
 
 const CAMPOS_OPCAO = `id, item_id, nome, preco_centavos, link, largura_cm, altura_cm, profundidade_cm, obs, criado_em,
+  conferido_em, conferido_erro,
   (SELECT atualizado_em FROM fotos_opcoes f WHERE f.opcao_id = opcoes.id) AS foto`;
 const MAX_OPCOES = 10;
 
@@ -111,6 +121,12 @@ function link(v: unknown): string | null {
   return l;
 }
 
+function zeroOuUm(v: unknown, padrao: number): number {
+  if (v === undefined) return padrao;
+  if (v !== 0 && v !== 1 && v !== true && v !== false) throw new Erro(400, 'Valor inválido.');
+  return v === 1 || v === true ? 1 : 0;
+}
+
 function icone(v: unknown): string {
   if (typeof v !== 'string' || !/^[a-z_]{1,20}$/.test(v)) throw new Erro(400, 'Ícone inválido.');
   return v;
@@ -159,8 +175,8 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
 
   const novo = await env.DB.prepare(
     `INSERT INTO itens (chave, comodo_id, nome, quantidade, prioridade, estimado_centavos, link, obs, criado_por,
-       largura_cm, altura_cm, profundidade_cm)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       largura_cm, altura_cm, profundidade_cm, presente)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(
     chave,
     await comodoAtivo(env, b.comodo_id),
@@ -174,20 +190,22 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
     cm(b.largura_cm, 'Largura', 600),
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
+    zeroOuUm(b.presente, 0),
   ).first<{ id: number }>();
   return json(await lerItem(env, novo!.id), 201);
 }
 
 async function editarItem(env: Env, req: Request, itemId: number): Promise<Response> {
   const b = await corpo(req);
-  const atual = await env.DB.prepare('SELECT comodo_id, comprado FROM itens WHERE id = ?').bind(itemId)
-    .first<{ comodo_id: number; comprado: number }>();
+  const atual = await env.DB.prepare('SELECT comodo_id, comprado, link, presente FROM itens WHERE id = ?').bind(itemId)
+    .first<{ comodo_id: number; comprado: number; link: string | null; presente: number }>();
   if (!atual) throw new Erro(404, 'Item não encontrado.');
   // Item pode continuar num cômodo que foi arquivado depois; só não pode ir para um.
   const comodo = b.comodo_id === atual.comodo_id ? atual.comodo_id : await comodoAtivo(env, b.comodo_id);
   const item = await env.DB.prepare(
     `UPDATE itens SET comodo_id = ?, nome = ?, quantidade = ?, prioridade = ?, estimado_centavos = ?,
-       pago_centavos = ?, link = ?, obs = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, atualizado_em = ?
+       pago_centavos = ?, link = ?, obs = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, presente = ?,
+       atualizado_em = ?
      WHERE id = ? RETURNING id`,
   ).bind(
     comodo,
@@ -202,9 +220,12 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
     cm(b.largura_cm, 'Largura', 600),
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
+    zeroOuUm(b.presente, atual.presente),
     agora(),
     itemId,
   ).first<{ id: number }>();
+  // Link novo é outro produto: o histórico de preço do antigo não vale mais.
+  if (link(b.link) !== atual.link) await esquecerPreco(env, 'item', itemId);
   return json(await lerItem(env, item!.id));
 }
 
@@ -300,6 +321,8 @@ async function criarOpcao(env: Env, req: Request, itemId: number): Promise<Respo
 
 async function editarOpcao(env: Env, req: Request, opcaoId: number): Promise<Response> {
   const b = await corpo(req);
+  const antes = await env.DB.prepare('SELECT link FROM opcoes WHERE id = ?').bind(opcaoId).first<{ link: string | null }>();
+  if (antes && link(b.link) !== antes.link) await esquecerPreco(env, 'opcao', opcaoId);
   const o = await env.DB.prepare(
     `UPDATE opcoes SET nome = ?, preco_centavos = ?, link = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, obs = ?
      WHERE id = ? RETURNING id`,
@@ -344,6 +367,14 @@ async function escolherOpcao(env: Env, opcaoId: number): Promise<Response> {
        SELECT ?, tipo, dados, ? FROM fotos_opcoes WHERE opcao_id = ?
        ON CONFLICT (item_id) DO UPDATE SET tipo = excluded.tipo, dados = excluded.dados, atualizado_em = excluded.atualizado_em`,
     ).bind(o.item_id, agora(), opcaoId),
+    // O histórico de preço da opção passa a ser o do item (se ela tinha link).
+    ...(o.link ? [
+      env.DB.prepare('DELETE FROM precos WHERE item_id = ?').bind(o.item_id),
+      env.DB.prepare('UPDATE precos SET item_id = ?, opcao_id = NULL WHERE opcao_id = ?').bind(o.item_id, opcaoId),
+      env.DB.prepare(
+        `UPDATE itens SET (conferido_em, conferido_erro) = (SELECT conferido_em, conferido_erro FROM opcoes WHERE id = ?) WHERE id = ?`,
+      ).bind(opcaoId, o.item_id),
+    ] : []),
     env.DB.prepare('DELETE FROM opcoes WHERE id = ?').bind(opcaoId),
   ]);
   return json(await lerItem(env, o.item_id));
@@ -421,6 +452,205 @@ async function imagemDoLink(url: URL): Promise<Response> {
   return new Response(bytes, { headers: { 'content-type': tipo.split(';')[0], 'cache-control': 'private, max-age=600' } });
 }
 
+// ---------- acompanhar o preço na loja ----------
+//
+// Sem agendamento (cron): o plano gratuito dá 5 por conta, e estourar isso
+// faria a publicação inteira falhar. Em vez disso, cada abertura do app
+// confere, em segundo plano, até 2 links que não são lidos há 20 horas, e
+// há o "Conferir agora" no item. Só itens não comprados (e suas opções).
+
+const INTERVALO_PRECO_H = 20;
+
+type Alvo = { tipo: 'item' | 'opcao'; id: number; link: string };
+
+async function esquecerPreco(env: Env, tipo: Alvo['tipo'], alvoId: number) {
+  const tabela = tipo === 'item' ? 'itens' : 'opcoes';
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM precos WHERE ${tipo}_id = ?`).bind(alvoId),
+    env.DB.prepare(`UPDATE ${tabela} SET conferido_em = NULL, conferido_erro = NULL WHERE id = ?`).bind(alvoId),
+  ]);
+}
+
+/** Lê o preço da página e guarda se mudou. Devolve o erro (texto) ou null. */
+async function conferirPreco(env: Env, a: Alvo): Promise<string | null> {
+  const tabela = a.tipo === 'item' ? 'itens' : 'opcoes';
+  let erro: string | null = null;
+  try {
+    const url = enderecoPublico(a.link);
+    if (!url) throw new Erro(400, 'Link que não dá para ler.');
+    const { bytes, tipo } = await buscar(url, 'text/html,application/xhtml+xml', 1_500_000);
+    if (!tipo.includes('html')) throw new Erro(400, 'O link não é uma página de produto.');
+    const preco = lerPreco(new TextDecoder().decode(bytes));
+    if (!preco) throw new Erro(422, 'Não achei o preço na página.');
+    const ultimo = await env.DB.prepare(`SELECT preco_centavos FROM precos WHERE ${a.tipo}_id = ? ORDER BY id DESC LIMIT 1`)
+      .bind(a.id).first<{ preco_centavos: number }>();
+    if (ultimo?.preco_centavos !== preco) {
+      await env.DB.prepare(`INSERT INTO precos (${a.tipo}_id, preco_centavos, lido_em) VALUES (?, ?, ?)`).bind(a.id, preco, agora()).run();
+    }
+  } catch (e) {
+    erro = (e instanceof Erro ? e.message : 'Não deu para ler a página.').slice(0, 200);
+  }
+  await env.DB.prepare(`UPDATE ${tabela} SET conferido_em = ?, conferido_erro = ? WHERE id = ?`).bind(agora(), erro, a.id).run();
+  return erro;
+}
+
+/** Os links mais antigos sem conferir. Cada um é "reservado" antes, para duas aberturas não lerem o mesmo. */
+async function conferirAntigos(env: Env, quantos: number): Promise<void> {
+  const limite = new Date(Date.now() - INTERVALO_PRECO_H * 3600_000).toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT 'item' AS tipo, id, link, conferido_em FROM itens
+       WHERE link IS NOT NULL AND comprado = 0 AND (conferido_em IS NULL OR conferido_em < ?1)
+     UNION ALL
+     SELECT 'opcao', o.id, o.link, o.conferido_em FROM opcoes o JOIN itens i ON i.id = o.item_id
+       WHERE o.link IS NOT NULL AND i.comprado = 0 AND (o.conferido_em IS NULL OR o.conferido_em < ?1)
+     ORDER BY conferido_em IS NOT NULL, conferido_em LIMIT ?2`,
+  ).bind(limite, quantos).all<Alvo & { conferido_em: string | null }>();
+  for (const a of results) {
+    const tabela = a.tipo === 'item' ? 'itens' : 'opcoes';
+    const meu = await env.DB.prepare(
+      `UPDATE ${tabela} SET conferido_em = ? WHERE id = ? AND (conferido_em IS NULL OR conferido_em < ?) RETURNING id`,
+    ).bind(agora(), a.id, limite).first();
+    if (meu) await conferirPreco(env, a);
+  }
+}
+
+async function conferirAgora(env: Env, tipo: Alvo['tipo'], alvoId: number): Promise<Response> {
+  const tabela = tipo === 'item' ? 'itens' : 'opcoes';
+  const r = await env.DB.prepare(`SELECT link FROM ${tabela} WHERE id = ?`).bind(alvoId).first<{ link: string | null }>();
+  if (!r) throw new Erro(404, 'Não encontrado.');
+  if (!r.link) throw new Erro(400, 'Sem link da loja para conferir.');
+  await conferirPreco(env, { tipo, id: alvoId, link: r.link });
+  const { results: precos } = await env.DB.prepare(
+    `SELECT item_id, opcao_id, preco_centavos, lido_em FROM precos WHERE ${tipo}_id = ? ORDER BY id`,
+  ).bind(alvoId).all();
+  return json({ [tipo]: tipo === 'item' ? await lerItem(env, alvoId) : await lerOpcao(env, alvoId), precos });
+}
+
+// ---------- Nossas Finanças ----------
+
+const FORMAS_PAGAMENTO = ['pix', 'debito', 'credito', 'dinheiro', 'boleto'];
+
+function financas(env: Env): Financas {
+  if (!env.FINANCAS) throw new Erro(503, 'O Nossas Finanças não está ligado a este app.');
+  return env.FINANCAS;
+}
+
+/** Chamada à outra app: se ela não responde (fora do ar, ou no computador), vira um aviso claro. */
+async function chamarFinancas<T>(f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof Erro) throw e;
+    console.error(e);
+    throw new Erro(502, 'O Nossas Finanças não respondeu. Tente de novo daqui a pouco.');
+  }
+}
+
+async function lancarNasFinancas(env: Env, req: Request, itemId: number): Promise<Response> {
+  const b = await corpo(req);
+  const item = await env.DB.prepare('SELECT nome, comprado, financas_id FROM itens WHERE id = ?').bind(itemId)
+    .first<{ nome: string; comprado: number; financas_id: number | null }>();
+  if (!item) throw new Erro(404, 'Item não encontrado.');
+  if (!item.comprado) throw new Erro(400, 'Marque como comprado antes de lançar.');
+  if (item.financas_id) throw new Erro(409, 'Esse item já foi lançado no Nossas Finanças.');
+  if (b.quem !== 'vinicius' && b.quem !== 'sofia') throw new Erro(400, 'Diga quem pagou.');
+  if (!FORMAS_PAGAMENTO.includes(b.forma as string)) throw new Erro(400, 'Escolha a forma de pagamento.');
+  // O resto (valor, data, categoria, cartão, parcelas) o Finanças valida, com as regras dele.
+  const r = await chamarFinancas(() => financas(env).lancar({
+    // Uma chave por item: mandar de novo (a rede caiu) não lança duas vezes.
+    chave: `nossoap-item-${itemId}`,
+    descricao: typeof b.descricao === 'string' && b.descricao.trim() ? b.descricao : item.nome,
+    valor_centavos: b.valor_centavos,
+    data: b.data,
+    categoria_id: b.categoria_id,
+    forma: b.forma,
+    cartao_id: b.cartao_id,
+    parcelas: b.parcelas,
+  }, b.quem as 'vinicius' | 'sofia'));
+  if (!r.ok) throw new Erro(400, r.erro);
+  await env.DB.prepare('UPDATE itens SET financas_id = ? WHERE id = ?').bind(r.id, itemId).run();
+  return json(await lerItem(env, itemId));
+}
+
+// ---------- lista de presentes ----------
+//
+// Um link público (/presentes/<código>) mostra só os itens marcados como
+// "pode ser presente" e ainda não comprados: nome, cômodo, foto e link da
+// loja. Sem preço estimado, observação, nem o resto da lista. Quem abre diz
+// "eu dou esse" com o nome; o código para desfazer fica no aparelho da pessoa.
+
+async function codigoDosPresentes(env: Env): Promise<string | null> {
+  const r = await env.DB.prepare(`SELECT valor FROM ajustes WHERE chave = 'presentes'`).first<{ valor: string }>();
+  return r?.valor ?? null;
+}
+
+function codigoNovo(bytes = 18): string {
+  const b = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256(t: string): Promise<string> {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** Confere o código do link (comparando sem atalho, para não vazar por tempo). */
+async function conviteValido(env: Env, codigo: string | undefined): Promise<void> {
+  const certo = await codigoDosPresentes(env);
+  if (!certo || !codigo || codigo.length !== certo.length) throw new Erro(404, 'Este link de presentes não existe mais.');
+  let dif = 0;
+  for (let i = 0; i < certo.length; i++) dif |= certo.charCodeAt(i) ^ codigo.charCodeAt(i);
+  if (dif) throw new Erro(404, 'Este link de presentes não existe mais.');
+}
+
+async function presenteAberto(env: Env, itemId: unknown): Promise<number> {
+  if (typeof itemId !== 'number' || !Number.isInteger(itemId)) throw new Erro(400, 'Item inválido.');
+  const i = await env.DB.prepare('SELECT presente, comprado FROM itens WHERE id = ?').bind(itemId).first<{ presente: number; comprado: number }>();
+  if (!i || !i.presente) throw new Erro(404, 'Esse item não está na lista de presentes.');
+  if (i.comprado) throw new Erro(409, 'Esse já foi comprado.');
+  return itemId;
+}
+
+/** As rotas do link público. Não pedem login: o código no endereço é a chave. */
+async function convite(env: Env, req: Request, codigo: string | undefined, acao: string | undefined, extra: string | undefined): Promise<Response> {
+  await conviteValido(env, codigo);
+  const m = req.method;
+  if (!acao && m === 'GET') {
+    const { results } = await env.DB.prepare(
+      `SELECT i.id, i.nome, i.quantidade, i.link, c.nome AS comodo, c.icone,
+         (SELECT atualizado_em FROM fotos f WHERE f.item_id = i.id) AS foto,
+         r.item_id IS NOT NULL AS reservado
+       FROM itens i JOIN comodos c ON c.id = i.comodo_id LEFT JOIN reservas r ON r.item_id = i.id
+       WHERE i.presente = 1 AND i.comprado = 0 ORDER BY c.ordem, i.nome LIMIT 500`,
+    ).all();
+    return json({ itens: results });
+  }
+  if (acao === 'fotos' && extra && m === 'GET') {
+    const itemId = id(extra);
+    await presenteAberto(env, itemId);
+    return verFoto(env, 'fotos', itemId);
+  }
+  if (acao === 'reservar' && m === 'POST') {
+    const b = await corpo(req);
+    const itemId = await presenteAberto(env, b.item_id);
+    const codigoDesfazer = codigoNovo(12);
+    const r = await env.DB.prepare(
+      `INSERT INTO reservas (item_id, nome, recado, codigo_hash) VALUES (?, ?, ?, ?) ON CONFLICT (item_id) DO NOTHING RETURNING item_id`,
+    ).bind(itemId, texto(b.nome, 'seu nome', 60), textoOpcional(b.recado, 'O recado', 300), await sha256(codigoDesfazer)).first();
+    if (!r) throw new Erro(409, 'Alguém já reservou esse. Escolha outro?');
+    return json({ codigo: codigoDesfazer }, 201);
+  }
+  if (acao === 'desfazer' && m === 'POST') {
+    const b = await corpo(req);
+    if (typeof b.codigo !== 'string' || typeof b.item_id !== 'number') throw new Erro(400, 'Pedido inválido.');
+    const r = await env.DB.prepare('DELETE FROM reservas WHERE item_id = ? AND codigo_hash = ? RETURNING item_id')
+      .bind(b.item_id, await sha256(b.codigo)).first();
+    if (!r) throw new Erro(404, 'Não achei essa reserva (ou ela já foi desfeita).');
+    return json({ ok: true });
+  }
+  throw new Erro(404, 'Rota não encontrada.');
+}
+
 // ---------- posição dos móveis na maquete ----------
 
 const CHAVE_LAYOUT = /^(peca:[a-z0-9_]{1,20}:[a-z0-9_]{1,30}|item:\d{1,9})$/;
@@ -446,7 +676,7 @@ async function salvarLayout(env: Env, req: Request): Promise<Response> {
 
 // ---------- cômodos ----------
 
-const CAMPOS_COMODO = 'id, nome, icone, ordem, ativo, area';
+const CAMPOS_COMODO = 'id, nome, icone, ordem, ativo, area, orcamento_centavos';
 
 async function erroDeNomeRepetido<T>(f: () => Promise<T>): Promise<T> {
   try {
@@ -474,7 +704,7 @@ async function criarComodo(env: Env, req: Request): Promise<Response> {
 async function editarComodo(env: Env, req: Request, comodoId: number): Promise<Response> {
   const b = await corpo(req);
   const atual = await env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos WHERE id = ?`).bind(comodoId)
-    .first<{ nome: string; icone: string; ativo: number; area: string | null }>();
+    .first<{ nome: string; icone: string; ativo: number; area: string | null; orcamento_centavos: number | null }>();
   if (!atual) throw new Erro(404, 'Cômodo não encontrado.');
   const nome = b.nome === undefined ? atual.nome : texto(b.nome, 'o nome', 40);
   const ic = b.icone === undefined ? atual.icone : icone(b.icone);
@@ -483,14 +713,15 @@ async function editarComodo(env: Env, req: Request, comodoId: number): Promise<R
     if (b.ativo !== 0 && b.ativo !== 1) throw new Erro(400, 'Valor inválido.');
     ativo = b.ativo;
   }
+  const orcamento = b.orcamento_centavos === undefined ? atual.orcamento_centavos : centavosOpcional(b.orcamento_centavos, false);
   let area = atual.area;
   if (b.area !== undefined) {
     if (b.area !== null && !AREAS.some((a) => a.id === b.area)) throw new Erro(400, 'Lugar da planta inválido.');
     area = b.area as string | null;
   }
   const c = await erroDeNomeRepetido(() =>
-    env.DB.prepare(`UPDATE comodos SET nome = ?, icone = ?, ativo = ?, area = ? WHERE id = ? RETURNING ${CAMPOS_COMODO}`)
-      .bind(nome, ic, ativo, area, comodoId).first(),
+    env.DB.prepare(`UPDATE comodos SET nome = ?, icone = ?, ativo = ?, area = ?, orcamento_centavos = ? WHERE id = ? RETURNING ${CAMPOS_COMODO}`)
+      .bind(nome, ic, ativo, area, orcamento, comodoId).first(),
   );
   return json(c);
 }
@@ -534,7 +765,7 @@ async function entrar(env: Env, req: Request): Promise<Response> {
 
 // ---------- rotas ----------
 
-async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
+async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): Promise<Response> {
   const url = new URL(req.url);
   const partes = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
   const [recurso, param, acao] = partes;
@@ -544,6 +775,9 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
   if (m !== 'GET' && req.headers.get('origin') && req.headers.get('origin') !== url.origin) {
     throw new Erro(403, 'Origem não permitida.');
   }
+
+  // O link público da lista de presentes não pede login: o código é a chave.
+  if (recurso === 'convite') return convite(env, req, param, acao, partes[3]);
 
   // Entrar e sair não exigem estar logado.
   if (recurso === 'entrar' && m === 'POST') return entrar(env, req);
@@ -555,13 +789,20 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
-    const [comodos, itens, layout, opcoes] = await env.DB.batch([
+    const [comodos, itens, layout, opcoes, precos, reservas] = await env.DB.batch([
       env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos ORDER BY ordem, nome`),
       env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens ORDER BY id LIMIT 5000`),
       env.DB.prepare('SELECT chave, area, x, z, rot FROM layout'),
       env.DB.prepare(`SELECT ${CAMPOS_OPCAO} FROM opcoes ORDER BY item_id, id LIMIT 5000`),
+      env.DB.prepare('SELECT item_id, opcao_id, preco_centavos, lido_em FROM precos ORDER BY id LIMIT 20000'),
+      env.DB.prepare('SELECT item_id, nome, recado, criado_em FROM reservas'),
     ]);
-    return json({ comodos: comodos.results, itens: itens.results, layout: layout.results, opcoes: opcoes.results });
+    // Depois de responder, confere o preço de até 2 links antigos.
+    ctx.waitUntil?.(conferirAntigos(env, 2).catch((e) => console.error('preços', e)));
+    return json({
+      comodos: comodos.results, itens: itens.results, layout: layout.results, opcoes: opcoes.results,
+      precos: precos.results, reservas: reservas.results,
+    });
   }
 
   if (recurso === 'itens') {
@@ -584,6 +825,12 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
       return json(await lerItem(env, id(param)));
     }
     if (param && acao === 'opcoes' && m === 'POST') return criarOpcao(env, req, id(param));
+    if (param && acao === 'conferir-preco' && m === 'POST') return conferirAgora(env, 'item', id(param));
+    if (param && acao === 'financas' && m === 'POST') return lancarNasFinancas(env, req, id(param));
+    if (param && acao === 'reserva' && m === 'DELETE') {
+      await env.DB.prepare('DELETE FROM reservas WHERE item_id = ?').bind(id(param)).run();
+      return json({ ok: true });
+    }
     if (param && acao === 'provar' && m === 'POST') return provar(env, req, id(param));
     if (param && acao === 'foto' && m === 'DELETE') {
       await env.DB.prepare('DELETE FROM fotos WHERE item_id = ?').bind(id(param)).run();
@@ -603,6 +850,7 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
       return json({ ok: true });
     }
     if (acao === 'escolher' && m === 'POST') return escolherOpcao(env, oid);
+    if (acao === 'conferir-preco' && m === 'POST') return conferirAgora(env, 'opcao', oid);
     if (acao === 'foto' && m === 'GET') return verFoto(env, 'fotos_opcoes', oid);
     if (acao === 'foto' && m === 'PUT') {
       await lerOpcao(env, oid);
@@ -616,6 +864,23 @@ async function api(req: Request, env: Env, ctx: AccessCtx): Promise<Response> {
   }
 
   if (recurso === 'ler-link' && m === 'POST') return lerLink(req);
+
+  if (recurso === 'financas' && !param && m === 'GET') return json(await chamarFinancas(() => financas(env).opcoes()));
+
+  if (recurso === 'presentes' && param === 'link') {
+    if (m === 'GET') return json({ codigo: await codigoDosPresentes(env) });
+    // Criar ou trocar: o link antigo para de funcionar na hora.
+    if (m === 'POST') {
+      const codigo = codigoNovo();
+      await env.DB.prepare(`INSERT INTO ajustes (chave, valor) VALUES ('presentes', ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor`)
+        .bind(codigo).run();
+      return json({ codigo });
+    }
+    if (m === 'DELETE') {
+      await env.DB.prepare(`DELETE FROM ajustes WHERE chave = 'presentes'`).run();
+      return json({ codigo: null });
+    }
+  }
   if (recurso === 'link-imagem' && m === 'GET') return imagemDoLink(url);
 
   if (recurso === 'layout') {

@@ -2,12 +2,13 @@
   // Cadastrar ou editar um item. Só nome e cômodo são obrigatórios: o resto
   // dá para completar depois, quando pesquisarem preço.
   import { untrack } from 'svelte';
-  import { Minus, Plus, Trash, Undo2, Eye, ChevronRight, Shapes } from '@lucide/svelte';
+  import { Minus, Plus, Trash, Undo2, Eye, ChevronRight, Shapes, Gift, Wallet, Check } from '@lucide/svelte';
   import type { Item, Opcao, Prioridade, ProdutoDoLink } from '../../shared/tipos';
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
   import { area, pecaDoItem, espacoDaPeca, NOME_PECA } from '../../shared/planta';
+  import { orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from '../lib/estado.svelte';
   import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
   import CampoValor from '../lib/CampoValor.svelte';
@@ -15,6 +16,8 @@
   import CampoMedidas from '../lib/CampoMedidas.svelte';
   import CampoLink from '../lib/CampoLink.svelte';
   import Icone from '../lib/Icone.svelte';
+  import PrecoNaLoja from '../lib/PrecoNaLoja.svelte';
+  import CamposFinancas, { lembrarQuem, type Lancamento } from '../lib/CamposFinancas.svelte';
   import FormOpcao from './FormOpcao.svelte';
 
   let { editar, comodoInicial, fechar }: { editar?: Item; comodoInicial?: number; fechar: () => void } = $props();
@@ -34,6 +37,7 @@
   let largura = $state<number | null>(base?.largura_cm ?? null);
   let altura = $state<number | null>(base?.altura_cm ?? null);
   let profundidade = $state<number | null>(base?.profundidade_cm ?? null);
+  let presente = $state(!!base?.presente);
 
   // Foto: escolhida aqui, enviada só ao salvar. 'tirar' = apagar a que existe.
   let fotoNova = $state<Blob | null>(null);
@@ -107,6 +111,7 @@
       largura_cm: cm(largura),
       altura_cm: cm(altura),
       profundidade_cm: cm(profundidade),
+      presente: presente ? 1 : 0,
     };
     try {
       let item = base ? await api.editarItem(base.id, dados) : await api.criarItem({ ...dados, chave });
@@ -142,6 +147,51 @@
     if (!base) return;
     await estado.desfazer(base);
     fechar();
+  }
+
+  // Quanto cada opção muda o total do cômodo, e como fica o orçamento.
+  const orcamento = $derived(itemAtual ? (() => {
+    const c = estado.comodo(itemAtual.comodo_id);
+    return c ? orcamentoDo(c, estado.itens) : null;
+  })() : null);
+  const reserva = $derived(base ? estado.reservaDo(base.id) : undefined);
+
+  async function tirarReserva() {
+    if (!base) return;
+    try {
+      await api.tirarReserva(base.id);
+      estado.reservas = estado.reservas.filter((r) => r.item_id !== base.id);
+      estado.avisar('Reserva tirada. O item voltou a aparecer livre no link.');
+    } catch (e) {
+      estado.erro(e);
+    }
+  }
+
+  // Lançar no Nossas Finanças um item que já estava comprado.
+  let lancarAberto = $state(false);
+  let lanc = $state<Lancamento>({ quem: null, forma: 'pix', cartao_id: null, parcelas: 1, categoria_id: null, data: '' });
+  let lancPronto = $state(false);
+  let lancando = $state(false);
+
+  async function lancar() {
+    if (!base || !lanc.quem || !pago) return;
+    lancando = true;
+    erro = '';
+    try {
+      const item = await api.lancarNasFinancas(base.id, {
+        quem: lanc.quem, valor_centavos: pago, data: lanc.data, categoria_id: lanc.categoria_id,
+        forma: lanc.forma, cartao_id: lanc.forma === 'credito' ? lanc.cartao_id : null,
+        parcelas: lanc.forma === 'credito' ? lanc.parcelas : 1,
+      });
+      lembrarQuem(lanc.quem);
+      estado.guardar(item);
+      lancarAberto = false;
+      estado.avisar('Lançado no Nossas Finanças.');
+    } catch (e) {
+      erro = e instanceof Error ? e.message : 'Não deu para lançar.';
+    } finally {
+      lancando = false;
+    }
   }
 
   const dataCompra = (iso: string) =>
@@ -216,6 +266,11 @@
 
   <CampoLink bind:link aoLer={lido} />
 
+  {#if itemAtual && itemAtual.link && !itemAtual.comprado && link.trim() === itemAtual.link}
+    <PrecoNaLoja tipo="item" id={itemAtual.id} conferidoEm={itemAtual.conferido_em} erroLeitura={itemAtual.conferido_erro}
+      {estimado} usar={(c) => { estimado = c; estado.avisar('Preço estimado atualizado. Toque em Salvar para gravar.'); }} />
+  {/if}
+
   {#if base}
     <section class="provador">
       <header>
@@ -226,6 +281,7 @@
         <ul>
           {#each opcoesDoItem as o (o.id)}
             {@const foto = enderecoFotoOpcao(o)}
+            {@const dif = itemAtual ? diferencaDaOpcao(itemAtual, o.preco_centavos) : null}
             <li>
               <button type="button" onclick={() => (abertaOpcao = o)}>
                 <span class="mini">{#if foto}<img src={foto} alt="" />{/if}</span>
@@ -234,6 +290,13 @@
                   <small class="num">
                     {o.preco_centavos ? formatar(o.preco_centavos) : 'sem preço'}{#if o.largura_cm || o.profundidade_cm}{` · ${o.largura_cm ?? '—'} × ${o.profundidade_cm ?? '—'} cm`}{/if}
                   </small>
+                  {#if dif !== null && dif !== 0}
+                    <small class="dif" class:acima={orcamento !== null && orcamento.sobra_centavos - dif < 0}>
+                      {dif > 0 ? '+' : '−'}{formatar(Math.abs(dif))} no cômodo{#if orcamento}{orcamento.sobra_centavos - dif < 0
+                        ? ` · fica ${formatar(dif - orcamento.sobra_centavos)} acima do orçamento`
+                        : ` · ainda sobra ${formatar(orcamento.sobra_centavos - dif)}`}{/if}
+                    </small>
+                  {/if}
                 </span>
                 {#if ativa === o.id}<span class="na-maquete"><Eye size={14} /> na maquete</span>{/if}
                 <ChevronRight size={16} />
@@ -250,6 +313,20 @@
     <p class="sem-opcoes">Depois de salvar, dá para guardar outras opções deste item e provar cada uma na maquete.</p>
   {/if}
 
+  <section class="presente">
+    <label class="interruptor">
+      <input type="checkbox" bind:checked={presente} />
+      <span><Gift size={16} aria-hidden="true" /> Pode ser presente</span>
+    </label>
+    <small>Aparece no link da lista de presentes (sem preço). Ver em Ajustes.</small>
+    {#if reserva}
+      <p class="reserva">
+        <strong>{reserva.nome}</strong> disse que vai dar este.{#if reserva.recado}{` “${reserva.recado}”`}{/if}
+        <button type="button" class="link" onclick={tirarReserva}>Tirar reserva</button>
+      </p>
+    {/if}
+  </section>
+
   <label class="campo">
     <span>Observação</span>
     <textarea class="entrada" bind:value={obs} maxlength="500" placeholder="Cor, medida, modelo…"></textarea>
@@ -259,6 +336,20 @@
     <section class="comprado">
       <p><strong>Comprado</strong>{#if base.comprado_em} em {dataCompra(base.comprado_em)}{/if}</p>
       <CampoValor bind:valor={pago} rotulo="Quanto pagaram (total)" />
+      {#if itemAtual?.financas_id}
+        <p class="lancado"><Check size={16} aria-hidden="true" /> Lançado no Nossas Finanças</p>
+      {:else if lancarAberto}
+        <div class="lancar">
+          <CamposFinancas bind:l={lanc} bind:pronto={lancPronto} />
+          <button type="button" class="botao" onclick={lancar} disabled={lancando || !lancPronto || !pago}>
+            {lancando ? 'Lançando…' : pago ? `Lançar ${formatar(pago)}` : 'Preencha quanto pagaram'}
+          </button>
+        </div>
+      {:else}
+        <button type="button" class="botao contorno" onclick={() => (lancarAberto = true)}>
+          <Wallet size={18} /> Lançar no Nossas Finanças
+        </button>
+      {/if}
       <button type="button" class="botao secundario" onclick={desmarcar} disabled={salvando}>
         <Undo2 size={18} /> Desmarcar comprado
       </button>
@@ -332,5 +423,16 @@
   .o-nome small { font-size: var(--fs-100); color: var(--texto-3); font-weight: var(--fw-normal); }
   .na-maquete { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-100); color: var(--dourado-texto); font-weight: var(--fw-semi); white-space: nowrap; }
   .provador > .botao { justify-self: start; min-height: 40px; }
+  .dif { font-size: var(--fs-100); color: var(--texto-2); }
+  .dif.acima { color: var(--vermelho); }
+  .presente { display: grid; gap: 4px; }
+  .presente > small { font-size: var(--fs-100); color: var(--texto-3); }
+  .interruptor { display: inline-flex; align-items: center; gap: var(--esp-2); min-height: 44px; cursor: pointer; font-weight: var(--fw-medium); }
+  .interruptor input { width: 20px; height: 20px; accent-color: var(--marinho); }
+  .interruptor span { display: inline-flex; align-items: center; gap: 6px; }
+  .reserva { font-size: var(--fs-200); padding: var(--esp-2) var(--esp-3); border-radius: var(--r-1); background: var(--dourado-suave); color: var(--dourado-texto); }
+  .reserva .link { font-size: var(--fs-200); margin-left: var(--esp-2); }
+  .lancado { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--fw-semi); }
+  .lancar { display: grid; gap: var(--esp-3); padding: var(--esp-3); border-radius: var(--r-1); background: var(--superficie); }
   .acoes { display: grid; gap: var(--esp-2); margin-top: var(--esp-2); }
 </style>
