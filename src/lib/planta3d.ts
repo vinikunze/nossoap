@@ -52,6 +52,14 @@ export interface Opcoes {
   aoSelecionar?: (m: MovelEscolhido | null) => void;
   /** O que não cabe (passa do cômodo, bate em outro móvel, fecha porta). */
   aoAvisos?: (avisos: Conflito[]) => void;
+  /** Fita métrica: quantos pontos já marcou e a distância (com 2 pontos). */
+  aoMedir?: (m: Medicao) => void;
+}
+
+export interface Medicao {
+  pontos: 0 | 1 | 2;
+  /** Distância na horizontal, em cm. */
+  cm: number | null;
 }
 
 export interface MovelEscolhido {
@@ -72,6 +80,8 @@ export interface Planta {
   atualizar(areas: InfoArea[], layout?: Record<string, Layout>): void;
   /** Liga ou desliga o modo de arrastar os móveis. */
   arrumar(ligado: boolean): void;
+  /** Liga ou desliga a fita métrica (tocar em dois pontos). */
+  medir(ligado: boolean): void;
   girarEscolhido(): void;
   voltarEscolhido(): void;
   /** fator < 1 aproxima, > 1 afasta. */
@@ -1587,6 +1597,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     esconderParedesDaFrente();
     renderer.render(cena, camera);
     posicionarRotulos();
+    posicionarFita();
     if (continuar) pedirQuadro();
   }
 
@@ -1630,6 +1641,12 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
   function aoMover(e: PointerEvent) {
     if (e.pointerType !== 'mouse' || e.buttons) return;
+    if (medindo) {
+      tela.style.cursor = 'crosshair';
+      dica.hidden = true;
+      realcar(null);
+      return;
+    }
     if (arrumando) {
       tela.style.cursor = acertarMovel(e) ? 'move' : 'grab';
       dica.hidden = true;
@@ -1670,6 +1687,10 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     // chega o toque no vazio, que desfaz a escolha.
     if (arrumando) {
       escolher(null);
+      return;
+    }
+    if (medindo) {
+      marcarPonto(e);
       return;
     }
     const { area: a, peca, modulo } = acertar(e);
@@ -1814,6 +1835,90 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (moveu) opcoes.aoMoverMovel?.({ chave: g.userData.chave, area: area.id, x: arred(g.position.x), z: arred(g.position.z), rot: g.userData.rot ?? 0 });
   }
 
+  // ---------- fita métrica (pedido do Vini em 07/12/2026) ----------
+  //
+  // Toca num ponto, toca em outro: a maquete mostra a distância entre os dois
+  // na horizontal, que é o que importa para saber se um móvel passa. O ponto
+  // fica onde o dedo bate de verdade: na face da parede, no tampo do móvel ou
+  // no chão. Um terceiro toque começa outra medida.
+
+  let medindo = false;
+  const fita: THREE.Vector3[] = [];
+  const grupoFita = new THREE.Group();
+  grupoFita.renderOrder = 10;
+  mundo.add(grupoFita);
+  const matFita = new THREE.LineBasicMaterial({ color: COR.dourado, depthTest: false, transparent: true });
+  const matPonto = new THREE.MeshBasicMaterial({ color: COR.marinho, depthTest: false, transparent: true });
+  const rotuloFita = document.createElement('span');
+  rotuloFita.className = 'fita3d num';
+  rotuloFita.hidden = true;
+  host.appendChild(rotuloFita);
+
+  /** Onde o dedo bate na maquete, em metros da planta. Sem nada, o chão. */
+  function pontoDaFita(e: PointerEvent): THREE.Vector3 | null {
+    apontar(e);
+    for (const hit of raio.intersectObject(mundo, true)) {
+      const o = hit.object;
+      if (!(o instanceof THREE.Mesh) || o.parent === grupoFita) continue;
+      if (geral && hit.point.y > ALTURA_CORTE + 0.02) continue;
+      let visivel = true;
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) visivel = false;
+      const mat = (Array.isArray(o.material) ? o.material[0] : o.material) as THREE.Material;
+      // Parede da frente (quase invisível) e móvel fantasma: o dedo passa.
+      if (!visivel || (mat.transparent && mat.opacity < 0.5) || mat instanceof THREE.ShadowMaterial) continue;
+      return mundo.worldToLocal(hit.point.clone());
+    }
+    const p = pontoNoChao(e);
+    return p ? p.clone() : null;
+  }
+
+  function medidaAtual(): number | null {
+    if (fita.length < 2) return null;
+    return Math.round(Math.hypot(fita[1].x - fita[0].x, fita[1].z - fita[0].z) * 100);
+  }
+
+  function desenharFita() {
+    for (const o of [...grupoFita.children]) {
+      if (o instanceof THREE.Line) o.geometry.dispose();
+      o.removeFromParent();
+    }
+    for (const p of fita) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), matPonto);
+      m.position.copy(p);
+      m.renderOrder = 10;
+      m.raycast = () => {};
+      grupoFita.add(m);
+    }
+    if (fita.length === 2) {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(fita), matFita);
+      l.renderOrder = 10;
+      l.raycast = () => {};
+      grupoFita.add(l);
+    }
+    const cm = medidaAtual();
+    rotuloFita.hidden = cm === null;
+    if (cm !== null) rotuloFita.textContent = cm >= 100 ? `${(cm / 100).toFixed(2).replace('.', ',')} m` : `${cm} cm`;
+    opcoes.aoMedir?.({ pontos: fita.length as 0 | 1 | 2, cm });
+    pedirQuadro();
+  }
+
+  function marcarPonto(e: PointerEvent) {
+    const p = pontoDaFita(e);
+    if (!p) return;
+    if (fita.length >= 2) fita.length = 0;
+    fita.push(p);
+    desenharFita();
+  }
+
+  const meioFita = new THREE.Vector3();
+  function posicionarFita() {
+    if (rotuloFita.hidden || fita.length < 2) return;
+    meioFita.addVectors(fita[0], fita[1]).multiplyScalar(0.5);
+    mundo.localToWorld(meioFita).project(camera);
+    const x = ((meioFita.x + 1) / 2) * host.clientWidth, y = ((1 - meioFita.y) / 2) * host.clientHeight;
+    rotuloFita.style.transform = `translate(-50%, -130%) translate(${x}px, ${y}px)`;
+  }
+
   function aoTeclar(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (document.querySelector('[role="dialog"]')) return; // a gaveta de item fecha primeiro
@@ -1847,8 +1952,19 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       montarRotulos();
       montarLista();
     },
+    medir(ligado) {
+      if (ligado && aberto) alternarModulo(aberto);
+      if (ligado && arrumando) this.arrumar(false);
+      medindo = ligado;
+      fita.length = 0;
+      tela.style.cursor = ligado ? 'crosshair' : '';
+      dica.hidden = true;
+      realcar(null);
+      desenharFita();
+    },
     arrumar(ligado) {
       if (geral) return;
+      if (ligado && medindo) this.medir(false);
       if (ligado && aberto) alternarModulo(aberto);
       arrumando = ligado;
       arrasto = null;
@@ -1922,6 +2038,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       renderer.dispose();
       tela.remove();
       camadaRotulos.remove();
+      rotuloFita.remove();
       dica.remove();
     },
   };

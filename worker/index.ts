@@ -10,7 +10,7 @@ import { linkValido } from '../shared/texto';
 import {
   conferirSenha, falhasRecentes, bloqueado, registrarFalha, limparFalhas, abrirSessao, usuarioDaSessao, fecharSessao,
 } from './acesso';
-import { AREAS, LARGURA, FUNDO } from '../shared/planta';
+import { AREAS, LARGURA, FUNDO, type MedidasReais } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
 import { lerProduto, lerPreco, enderecoPublico } from './link';
 
@@ -229,14 +229,38 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
   return json(await lerItem(env, item!.id));
 }
 
+const CAMPOS_RESERVA = 'item_id, nome, recado, criado_em, recebido_em, agradecido_em, pelo_link';
+
 async function comprar(env: Env, req: Request, email: string, itemId: number): Promise<Response> {
   const b = await corpo(req);
+  // Ganharam de presente: não houve pagamento, e o nome de quem deu fica na reserva.
+  const presenteDe = b.presente_de === undefined || b.presente_de === null ? null : texto(b.presente_de, 'quem deu', 60);
   const item = await env.DB.prepare(
     `UPDATE itens SET comprado = 1, comprado_em = ?, comprado_por = ?, pago_centavos = ?, atualizado_em = ?
      WHERE id = ? RETURNING id`,
-  ).bind(agora(), email, centavosOpcional(b.pago_centavos, true), agora(), itemId).first<{ id: number }>();
+  ).bind(agora(), email, presenteDe ? null : centavosOpcional(b.pago_centavos, true), agora(), itemId).first<{ id: number }>();
   if (!item) throw new Erro(404, 'Item não encontrado.');
-  return json(await lerItem(env, item.id));
+  let reserva = null;
+  if (presenteDe) {
+    // Já reservado pelo link: marca como recebido (e corrige o nome, se mudou).
+    // Senão, anota aqui mesmo, com um código que ninguém tem (não dá para desfazer pelo link).
+    reserva = await env.DB.prepare(
+      `INSERT INTO reservas (item_id, nome, codigo_hash, recebido_em, pelo_link) VALUES (?, ?, ?, ?, 0)
+       ON CONFLICT (item_id) DO UPDATE SET nome = excluded.nome, recebido_em = excluded.recebido_em, agradecido_em = NULL
+       RETURNING ${CAMPOS_RESERVA}`,
+    ).bind(itemId, presenteDe, await sha256(codigoNovo()), agora()).first();
+  }
+  return json({ ...(await lerItem(env, item.id)), ...(presenteDe ? { reserva } : {}) });
+}
+
+async function agradecer(env: Env, req: Request, itemId: number): Promise<Response> {
+  const b = await corpo(req);
+  if (typeof b.agradecido !== 'boolean') throw new Erro(400, 'Pedido inválido.');
+  const r = await env.DB.prepare(
+    `UPDATE reservas SET agradecido_em = ? WHERE item_id = ? AND recebido_em IS NOT NULL RETURNING ${CAMPOS_RESERVA}`,
+  ).bind(b.agradecido ? agora() : null, itemId).first();
+  if (!r) throw new Erro(404, 'Esse presente ainda não foi marcado como recebido.');
+  return json(r);
 }
 
 async function desfazerCompra(env: Env, itemId: number): Promise<Response> {
@@ -245,7 +269,14 @@ async function desfazerCompra(env: Env, itemId: number): Promise<Response> {
      WHERE id = ? RETURNING id`,
   ).bind(agora(), itemId).first<{ id: number }>();
   if (!item) throw new Erro(404, 'Item não encontrado.');
-  return json(await lerItem(env, item.id));
+  // Se tinha chegado de presente: a anotação feita na hora sai; a reserva do
+  // link volta a ser só reserva.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM reservas WHERE item_id = ? AND pelo_link = 0').bind(itemId),
+    env.DB.prepare('UPDATE reservas SET recebido_em = NULL, agradecido_em = NULL WHERE item_id = ?').bind(itemId),
+  ]);
+  const reserva = await env.DB.prepare(`SELECT ${CAMPOS_RESERVA} FROM reservas WHERE item_id = ?`).bind(itemId).first();
+  return json({ ...(await lerItem(env, item.id)), reserva: reserva ?? null });
 }
 
 // ---------- fotos ----------
@@ -643,7 +674,8 @@ async function convite(env: Env, req: Request, codigo: string | undefined, acao:
   if (acao === 'desfazer' && m === 'POST') {
     const b = await corpo(req);
     if (typeof b.codigo !== 'string' || typeof b.item_id !== 'number') throw new Erro(400, 'Pedido inválido.');
-    const r = await env.DB.prepare('DELETE FROM reservas WHERE item_id = ? AND codigo_hash = ? RETURNING item_id')
+    // Depois que o presente chegou, a reserva não se desfaz mais pelo link.
+    const r = await env.DB.prepare('DELETE FROM reservas WHERE item_id = ? AND codigo_hash = ? AND recebido_em IS NULL RETURNING item_id')
       .bind(b.item_id, await sha256(b.codigo)).first();
     if (!r) throw new Erro(404, 'Não achei essa reserva (ou ela já foi desfeita).');
     return json({ ok: true });
@@ -654,6 +686,45 @@ async function convite(env: Env, req: Request, codigo: string | undefined, acao:
 // ---------- posição dos móveis na maquete ----------
 
 const CHAVE_LAYOUT = /^(peca:[a-z0-9_]{1,20}:[a-z0-9_]{1,30}|item:\d{1,9})$/;
+
+// ---------- medidas reais da planta ----------
+// Guardadas em ajustes como JSON: { cozinha: { largura_cm, fundo_cm }, ... }.
+// Quem estica a planta é o navegador (shared/planta.ts, aplicarMedidas).
+
+function lerMedidas(valor: string | undefined): MedidasReais | null {
+  if (!valor) return null;
+  try {
+    return JSON.parse(valor) as MedidasReais;
+  } catch {
+    return null;
+  }
+}
+
+async function salvarMedidas(env: Env, req: Request): Promise<Response> {
+  const b = await corpo(req);
+  const limpas: MedidasReais = {};
+  for (const a of AREAS) {
+    const v = b[a.id] as Record<string, unknown> | undefined;
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'object') throw new Erro(400, 'Medidas inválidas.');
+    const cm = (x: unknown, rotulo: string) => {
+      if (x === undefined || x === null || x === '') return null;
+      if (typeof x !== 'number' || !Number.isInteger(x) || x < 50 || x > 2000) {
+        throw new Erro(400, `${rotulo} de ${a.nome}: use centímetros, entre 50 e 2000.`);
+      }
+      return x;
+    };
+    const largura_cm = cm(v.largura_cm, 'Largura'), fundo_cm = cm(v.fundo_cm, 'Fundo');
+    if (largura_cm || fundo_cm) limpas[a.id] = { largura_cm, fundo_cm };
+  }
+  if (Object.keys(limpas).length) {
+    await env.DB.prepare(`INSERT INTO ajustes (chave, valor) VALUES ('medidas', ?) ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor`)
+      .bind(JSON.stringify(limpas)).run();
+  } else {
+    await env.DB.prepare(`DELETE FROM ajustes WHERE chave = 'medidas'`).run();
+  }
+  return json({ medidas: Object.keys(limpas).length ? limpas : null });
+}
 
 async function salvarLayout(env: Env, req: Request): Promise<Response> {
   const b = await corpo(req);
@@ -670,7 +741,7 @@ async function salvarLayout(env: Env, req: Request): Promise<Response> {
      ON CONFLICT (chave) DO UPDATE SET area = excluded.area, x = excluded.x, z = excluded.z, rot = excluded.rot,
        atualizado_em = excluded.atualizado_em
      RETURNING chave, area, x, z, rot`,
-  ).bind(b.chave, b.area, num(b.x, LARGURA), num(b.z, FUNDO), rot, agora()).first();
+  ).bind(b.chave, b.area, num(b.x, LARGURA * 1.5), num(b.z, FUNDO * 1.5), rot, agora()).first();
   return json(l);
 }
 
@@ -789,19 +860,21 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
-    const [comodos, itens, layout, opcoes, precos, reservas] = await env.DB.batch([
+    const [comodos, itens, layout, opcoes, precos, reservas, medidas] = await env.DB.batch([
       env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos ORDER BY ordem, nome`),
       env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens ORDER BY id LIMIT 5000`),
       env.DB.prepare('SELECT chave, area, x, z, rot FROM layout'),
       env.DB.prepare(`SELECT ${CAMPOS_OPCAO} FROM opcoes ORDER BY item_id, id LIMIT 5000`),
       env.DB.prepare('SELECT item_id, opcao_id, preco_centavos, lido_em FROM precos ORDER BY id LIMIT 20000'),
-      env.DB.prepare('SELECT item_id, nome, recado, criado_em FROM reservas'),
+      env.DB.prepare(`SELECT ${CAMPOS_RESERVA} FROM reservas`),
+      env.DB.prepare(`SELECT valor FROM ajustes WHERE chave = 'medidas'`),
     ]);
     // Depois de responder, confere o preço de até 2 links antigos.
     ctx.waitUntil?.(conferirAntigos(env, 2).catch((e) => console.error('preços', e)));
     return json({
       comodos: comodos.results, itens: itens.results, layout: layout.results, opcoes: opcoes.results,
       precos: precos.results, reservas: reservas.results,
+      medidas: lerMedidas((medidas.results[0] as { valor?: string } | undefined)?.valor),
     });
   }
 
@@ -827,6 +900,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
     if (param && acao === 'opcoes' && m === 'POST') return criarOpcao(env, req, id(param));
     if (param && acao === 'conferir-preco' && m === 'POST') return conferirAgora(env, 'item', id(param));
     if (param && acao === 'financas' && m === 'POST') return lancarNasFinancas(env, req, id(param));
+    if (param && acao === 'agradecer' && m === 'POST') return agradecer(env, req, id(param));
     if (param && acao === 'reserva' && m === 'DELETE') {
       await env.DB.prepare('DELETE FROM reservas WHERE item_id = ?').bind(id(param)).run();
       return json({ ok: true });
@@ -881,6 +955,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
       return json({ codigo: null });
     }
   }
+  if (recurso === 'medidas' && !param && m === 'PUT') return salvarMedidas(env, req);
   if (recurso === 'link-imagem' && m === 'GET') return imagemDoLink(url);
 
   if (recurso === 'layout') {

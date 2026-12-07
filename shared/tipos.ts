@@ -88,6 +88,12 @@ export interface Reserva {
   nome: string;
   recado: string | null;
   criado_em: string;
+  /** O presente chegou. */
+  recebido_em: string | null;
+  /** Vocês já agradeceram. */
+  agradecido_em: string | null;
+  /** 1 = reservado pelo link; 0 = anotado por vocês ao marcar como recebido. */
+  pelo_link: 0 | 1;
 }
 
 /** O que o link público de presentes mostra de cada item: sem preço, sem observação. */

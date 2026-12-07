@@ -19,7 +19,8 @@ tudo.
 | `src/` | Telas (Svelte 5). A maquete 3D é `src/lib/planta3d.ts` (Three.js, carregado só quando aparece) |
 | `migrations/` | Estrutura do banco |
 | `tests/` | Testes da lógica (`npm test`) |
-| `scripts/testar-api.mjs` | 70 verificações da API contra o servidor local |
+| `scripts/testar-api.mjs` | 128 verificações da API contra o servidor local |
+| `ROTEIRO-DE-TESTE.md` | O que só dá para testar no celular, com loja e Finanças de verdade |
 
 ## Rodar no computador
 
@@ -163,6 +164,17 @@ MCP, registre também em `d1_migrations`.
   `criarLancamento` do Finanças, então parcelas e fatura são calculadas por
   ele. Erros dele voltam como texto (`{ ok: false, erro }`): classe de erro
   não atravessa a porta.
+- **Medidas reais esticam a planta no lugar** (`aplicarMedidas` em
+  `shared/planta.ts`): mexe nos objetos exportados (`AREAS`, `PAREDES`,
+  `PORTAS`...) a partir de uma cópia do desenho original, e `LARGURA`/`FUNDO`
+  são `let` (o import do ES vê o valor novo). Foi a forma de não reescrever as
+  dezenas de usos na maquete. Quem chama é `estado.trocarMedidas`, e a
+  maquete é remontada por `{#key estado.versaoPlanta}`. O servidor não
+  estica nada; só aceita posição de móvel até 1,5× o desenho original.
+- **Presente recebido mora em `reservas`** (migração 0006): `recebido_em`,
+  `agradecido_em` e `pelo_link` (0 = anotado pelo casal, com um código de
+  desfazer que ninguém tem). Comprar com `presente_de` e desfazer devolvem o
+  item com a `reserva` junto, para a tela não precisar recarregar tudo.
 - **Link de presentes** (`/api/convite/:código`): fica antes da checagem de
   login, de propósito; o código (18 bytes aleatórios) é a chave, comparado
   sem atalho. A reserva guarda só o hash do código de desfazer. A rota

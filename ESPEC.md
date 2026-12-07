@@ -235,6 +235,39 @@ redesenhada em metros em `shared/planta.ts`.
     exceção (*bypass*) para `/presentes/*` e `/api/convite/*`, senão a
     família cai no login.
 
+## Medidas reais, fita métrica e agradecimentos (pedido do Vini, 07/12/2026)
+
+- **Medidas reais da planta.** Em Ajustes, para cada cômodo, a largura (←→)
+  e o fundo (↑↓) medidos com a trena, de parede a parede, por dentro. O
+  número clarinho no campo é o que a planta desenhada tem. A planta inteira
+  estica **por faixas**: a largura da cozinha muda a faixa de x onde estão a
+  cozinha e a lavanderia, e tudo nela anda junto (paredes, portas, janelas,
+  móveis planejados, a sala é empurrada). Assim as paredes continuam se
+  encontrando.
+  - Dois cômodos na mesma faixa (cozinha e lavanderia têm a mesma largura na
+    planta) ou uma medida que é a soma de outras (o fundo da sala é o da
+    cozinha mais o da lavanderia) podem não bater. Vale a que cobre menos
+    faixas; a outra fica com aviso vermelho dizendo o que a maquete usou.
+  - O "não cabe" passa a comparar com o cômodo **por dentro** (a linha da
+    planta passa no meio da parede de 12 cm), também sem medidas.
+  - Guardado em `ajustes` (chave `medidas`, JSON). Quem estica é o
+    navegador (`aplicarMedidas` em `shared/planta.ts`). Posições de móveis
+    arrastados antes das medidas ficam onde estavam, presas no cômodo.
+- **Fita métrica.** Botão "Medir" na maquete (geral e cômodo): toca num
+  ponto e noutro, e aparece a distância na horizontal. O ponto fica onde o
+  dedo bate de verdade: face da parede, tampo do móvel ou chão. Parede da
+  frente (quase invisível) e móvel fantasma deixam o dedo passar. Um
+  terceiro toque começa outra medida.
+- **Presentes recebidos e agradecimentos.** Ao marcar comprado, "Ganhamos de
+  presente" (já ligado se alguém reservou pelo link, com o nome) pede quem
+  deu, não pede valor e não lança no Finanças. O item sai do link. Em Ajustes,
+  **"Presentes recebidos"**: quem deu o quê, quando chegou, o recado, e a
+  caixinha "agradeci" (os que faltam vêm primeiro). Presente que não passou
+  pelo link também entra (anotado na hora). Desfazer a compra tira da lista
+  de recebidos; a reserva feita pelo link volta a ser só reserva, a anotada
+  na hora some. Depois de chegar, quem reservou não consegue mais desfazer
+  pelo link.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero

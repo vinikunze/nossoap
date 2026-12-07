@@ -3,12 +3,12 @@
   // repassa a lista a cada mudança: marcar um item como comprado deixa o
   // móvel sólido na hora.
   import { onMount } from 'svelte';
-  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes } from '@lucide/svelte';
+  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler } from '@lucide/svelte';
   import type { AreaId, Conflito } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
-  import type { InfoArea, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
+  import type { InfoArea, Medicao, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
   import { nomeDaPrioridade, type Item } from '../../shared/tipos';
   import { formatar } from '../../shared/dinheiro';
   import { enderecoFotoOpcao } from './api';
@@ -25,8 +25,18 @@
   let escolhido = $state<MovelEscolhido | null>(null);
   function alternarArrumar() {
     arrumando = !arrumando;
+    if (arrumando) medindo = false;
     planta?.arrumar(arrumando);
   }
+  // Fita métrica: tocar em dois pontos.
+  let medindo = $state(false);
+  let medicao = $state<Medicao>({ pontos: 0, cm: null });
+  function alternarMedir() {
+    medindo = !medindo;
+    if (medindo) arrumando = false;
+    planta?.medir(medindo);
+  }
+  const emMetros = (cm: number) => (cm >= 100 ? `${(cm / 100).toFixed(2).replace('.', ',')} m` : `${cm} cm`);
   const comprados = $derived(moduloAberto ? moduloAberto.itens.filter((i) => i.comprado).length : 0);
 
   function abrirItem(id: number) {
@@ -41,7 +51,9 @@
   // Toque (celular) ou mouse: a explicação dos gestos muda.
   const toque = matchMedia('(pointer: coarse)').matches;
   const dica = $derived(
-    arrumando
+    medindo
+      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para girar`
+      : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
         : 'Arraste um móvel para mudar de lugar · arraste o chão para girar'
@@ -117,6 +129,7 @@
           aoVoltarMovel: (chave) => estado.voltarMovel(chave),
           aoSelecionar: (m) => (escolhido = m),
           aoAvisos: (a) => (avisos = a),
+          aoMedir: (m) => (medicao = m),
         });
         situacao = 'pronta';
       })
@@ -147,7 +160,17 @@
     <!-- Sair da gaveta: sempre à vista, em cima da maquete. Tocar no chão ou Esc também fecha. -->
     <button class="sair3d" onclick={() => planta?.fecharModulo()}><X size={16} /> Fechar {moduloAberto.nome.toLowerCase()}</button>
   {/if}
-  {#if arrumando}
+  {#if medindo}
+    <div class="arrumar3d" role="group" aria-label="Fita métrica" aria-live="polite">
+      {#if medicao.cm !== null}
+        <strong class="num">{emMetros(medicao.cm)}</strong>
+        <span>Toque de novo para outra medida</span>
+      {:else}
+        <span>{medicao.pontos === 1 ? 'Agora o segundo ponto' : 'Toque no primeiro ponto'}</span>
+      {/if}
+      <button class="pronto" onclick={alternarMedir}><Check size={16} /> Pronto</button>
+    </div>
+  {:else if arrumando}
     <div class="arrumar3d" role="group" aria-label="Arrumar os móveis">
       {#if escolhido}
         <strong title={escolhido.nome}>{escolhido.nome}</strong>
@@ -180,6 +203,7 @@
         {#if modo !== 'geral'}
           <button class="arrumar" onclick={alternarArrumar} aria-pressed={arrumando}><Move size={17} /> {arrumando ? 'Arrumando' : 'Arrumar'}</button>
         {/if}
+        <button class="arrumar medir" class:so-icone={modo !== 'geral'} onclick={alternarMedir} aria-pressed={medindo} aria-label="Fita métrica" title="Fita métrica"><Ruler size={17} /><span class="rot">Medir</span></button>
       </div>
     {/if}
     <p class="como">{situacao === 'pronta' ? dica : ''}</p>
@@ -190,7 +214,12 @@
       <ul>
         {#each avisos as a (a.id + a.tipo)}<li>{a.texto}.</li>{/each}
       </ul>
-      <small>Marcado em vermelho no chão da maquete. A planta é aproximada: na dúvida, meçam.</small>
+      <small>
+        Marcado em vermelho no chão da maquete.
+        {modo !== 'geral' && (estado.medidas?.[modo]?.largura_cm || estado.medidas?.[modo]?.fundo_cm)
+          ? 'Usando as medidas que vocês tiraram do cômodo.'
+          : 'A planta é aproximada: na dúvida, meçam (dá para pôr as medidas reais em Ajustes).'}
+      </small>
     </section>
   {/if}
   {#if provador.length && situacao === 'pronta'}
@@ -374,6 +403,11 @@
   .arrumar3d .pronto { background: var(--marinho); border-color: var(--marinho); color: #fff; }
   .arrumar3d .pronto :global(svg) { color: var(--dourado-claro); }
   .botoes3d .arrumar { width: auto; padding: 0 var(--esp-3); gap: 6px; display: inline-flex; font-size: var(--fs-200); font-weight: var(--fw-semi); }
+  /* No cômodo, ao lado do Arrumar, o celular estreito não tem espaço para o texto. */
+  @media (max-width: 420px) {
+    .botoes3d .medir.so-icone { width: 40px; padding: 0; justify-content: center; }
+    .botoes3d .medir.so-icone .rot { display: none; }
+  }
   .botoes3d .arrumar[aria-pressed='true'] { background: var(--marinho); border-color: var(--marinho); color: #fff; }
 
   .aviso-escolhido { flex-basis: 100%; order: 5; display: flex; align-items: center; gap: 4px; font-style: normal; font-size: var(--fs-100); color: var(--vermelho); }
@@ -447,6 +481,21 @@
   .botoes3d button:active { transform: scale(0.95); }
 
   /* Elementos criados pelo planta3d.ts. */
+  .palco :global(.fita3d) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 2;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--marinho);
+    color: var(--dourado-claro);
+    font-size: var(--fs-200);
+    font-weight: var(--fw-bold);
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  }
   .palco :global(.rotulos3d) { position: absolute; inset: 0; pointer-events: none; }
   .palco :global(.rotulo3d) {
     position: absolute;

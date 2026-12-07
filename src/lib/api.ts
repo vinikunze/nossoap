@@ -1,3 +1,4 @@
+import type { MedidasReais } from '../../shared/planta';
 import type { Comodo, Item, Layout, Opcao, OpcoesFinancas, Preco, Presente, Prioridade, ProdutoDoLink, Reserva } from '../../shared/tipos';
 
 export class ErroApi extends Error {
@@ -88,7 +89,9 @@ export const api = {
   eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
-  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[]; precos: Preco[]; reservas: Reserva[] }>('GET', 'dados'),
+  dados: () =>
+    pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[]; precos: Preco[]; reservas: Reserva[]; medidas: MedidasReais | null }>('GET', 'dados'),
+  salvarMedidas: (m: MedidasReais) => pedir<{ medidas: MedidasReais | null }>('PUT', 'medidas', m),
   conferirPreco: (tipo: 'itens' | 'opcoes', id: number) =>
     pedir<{ item?: Item; opcao?: Opcao; precos: Preco[] }>('POST', `${tipo}/${id}/conferir-preco`),
   opcoesFinancas: () => pedir<OpcoesFinancas>('GET', 'financas'),
@@ -118,8 +121,10 @@ export const api = {
   criarItem: (i: DadosItem & { chave: string }) => pedir<Item>('POST', 'itens', i),
   editarItem: (id: number, i: DadosItem) => pedir<Item>('PUT', `itens/${id}`, i),
   apagarItem: (id: number) => pedir('DELETE', `itens/${id}`),
-  comprar: (id: number, pago_centavos: number | null) => pedir<Item>('POST', `itens/${id}/comprar`, { pago_centavos }),
-  desfazer: (id: number) => pedir<Item>('POST', `itens/${id}/desfazer`),
+  comprar: (id: number, pago_centavos: number | null, presente_de?: string) =>
+    pedir<Item & { reserva?: Reserva | null }>('POST', `itens/${id}/comprar`, { pago_centavos, ...(presente_de ? { presente_de } : {}) }),
+  desfazer: (id: number) => pedir<Item & { reserva?: Reserva | null }>('POST', `itens/${id}/desfazer`),
+  agradecer: (id: number, agradecido: boolean) => pedir<Reserva>('POST', `itens/${id}/agradecer`, { agradecido }),
   criarComodo: (nome: string, icone: string) => pedir<Comodo>('POST', 'comodos', { nome, icone }),
   editarComodo: (id: number, c: Partial<Pick<Comodo, 'nome' | 'icone' | 'ativo' | 'area' | 'orcamento_centavos'>>) => pedir<Comodo>('PATCH', `comodos/${id}`, c),
   ordenarComodos: (ids: number[]) => pedir('POST', 'comodos/ordem', { ids }),

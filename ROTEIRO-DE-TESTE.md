@@ -1,0 +1,105 @@
+# Roteiro de teste no celular (Vini e Sophia)
+
+O que eu (Claude) **não consigo testar daqui**: celular de verdade, loja de
+verdade e o Nossas Finanças de produção. Este roteiro cobre exatamente isso.
+Leva uns 20 minutos. Marquem `[x]` no que deu certo; no que der errado, mandem
+um print e digam **em qual passo** foi.
+
+Abram https://nossoap.vinihkunze.workers.dev no celular (de preferência pelo
+ícone na tela inicial, se já instalaram).
+
+---
+
+## 1. Dois dedos na maquete (5 min)
+
+Na tela inicial, com a maquete à vista:
+
+- [ ] **Um dedo, de lado**: a maquete gira. A página **não** rola.
+- [ ] **Um dedo, para cima/baixo** fora da maquete: a página rola normal.
+- [ ] **Pinça (dois dedos abrindo)** em cima de um cômodo: aproxima **na
+      direção dos dedos**, não do meio da tela.
+- [ ] **Dois dedos arrastando juntos**: a maquete passeia (anda para o lado),
+      e a página não rola junto.
+- [ ] Botão ↺: volta para a vista inicial.
+- [ ] Repitam dentro de um cômodo (toquem num cômodo para entrar).
+
+Se algo pular, travar ou a página rolar junto, digam qual gesto e qual celular
+(iPhone ou Android, e o modelo).
+
+## 2. Fita métrica (3 min)
+
+- [ ] Dentro da sala, toquem em **Medir**.
+- [ ] Toquem numa parede e depois na parede da frente: aparece a distância
+      (por exemplo, "2,68 m") no meio da linha e na barra de cima.
+- [ ] Um terceiro toque começa outra medida.
+- [ ] **Pronto** some com a linha.
+- [ ] Comparem com a trena. Antes de pôr as medidas reais (passo 3), a
+      diferença pode ser de alguns centímetros: a planta veio da imagem.
+
+## 3. Medidas reais da planta (5 min, com a trena na mão)
+
+Em **Ajustes → Medidas reais da planta**:
+
+- [ ] Meçam a largura (←→) e o fundo (↑↓) de **pelo menos um cômodo**, de
+      parede a parede, por dentro, e salvem.
+- [ ] Voltem à tela inicial: a maquete mudou de tamanho e as paredes
+      continuam se encontrando (sem buraco nem parede sobrando).
+- [ ] Com a fita métrica, meçam o mesmo cômodo: tem que dar a medida que
+      vocês digitaram (± 1 ou 2 cm, conforme onde tocarem).
+- [ ] Se aparecer um aviso vermelho embaixo de um cômodo ("não bate com os
+      vizinhos"), confiram a medida. É normal quando cozinha e lavanderia têm
+      larguras diferentes na vida real: me contem, que eu ajusto a planta.
+- [ ] **Voltar ao desenho** desfaz tudo.
+
+## 4. Lançar de verdade no Nossas Finanças (5 min)
+
+Escolham uma compra **real** que já fizeram para o apartamento.
+
+- [ ] Na lista, marquem o item como comprado, com **"Lançar também no Nossas
+      Finanças"** ligado. Confiram quem pagou, a forma e a categoria.
+- [ ] Abram o Nossas Finanças: o lançamento está lá, com a descrição, a
+      categoria e quem pagou certos.
+- [ ] Se foi no **cartão parcelado**: as parcelas caíram nas faturas certas
+      (aba Cartões).
+- [ ] Na **Visão geral** do Nossas Finanças apareceu o quadro **Casa nova**,
+      com o total, o número de compras e quanto falta pagar.
+- [ ] Desfazer a compra no nosso ap. **não** apaga o lançamento (é de
+      propósito: dinheiro só se mexe no Nossas Finanças). O aviso diz isso.
+
+Se der erro, o texto do aviso importa: mandem o print.
+
+## 5. "Conferir agora" com lojas de verdade (3 min)
+
+Em itens com link de loja, abram o item e toquem em **Conferir agora**.
+Testem pelo menos estas, se tiverem itens delas:
+
+| Loja | Leu o preço? | Bateu com o site? |
+|---|---|---|
+| Amazon | | |
+| Mercado Livre | | |
+| Magalu | | |
+| Leroy Merlin | | |
+| Tok&Stok / Mobly | | |
+| Outra: ______ | | |
+
+Algumas lojas bloqueiam robôs ou só mostram o preço depois de carregar a
+página: aí aparece "não deu para ler o preço". Isso é esperado; me digam
+quais, para eu ver se tem outro jeito de ler.
+
+## 6. Presentes (5 min, precisa de um segundo celular ou aba anônima)
+
+- [ ] Em **Ajustes → Lista de presentes**, criem o link e abram numa **aba
+      anônima** (ou mandem para alguém de confiança).
+- [ ] Lá, reservem um item com um nome e um recado.
+- [ ] No app de vocês, o item mostra "Fulano disse que vai dar este".
+- [ ] Quando chegar (ou para testar), marquem como comprado: **"Ganhamos de
+      presente"** já vem ligado, com o nome de quem reservou.
+- [ ] O item some do link e aparece em **Ajustes → Presentes recebidos**.
+- [ ] Marquem "agradeci": o contador muda para "todos agradecidos".
+- [ ] Um presente que não veio pelo link: marquem como comprado, liguem
+      "Ganhamos de presente" e digitem quem deu. Também aparece na lista.
+
+---
+
+**Depois do teste**: se usaram itens e lançamentos de mentira, apaguem no nosso
+ap. **e** no Nossas Finanças (são dois lugares, de propósito).
