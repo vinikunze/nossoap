@@ -47,7 +47,9 @@
         : 'Arraste um móvel para mudar de lugar · arraste o chão para girar'
       : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
-      (toque ? ' · arraste de lado para girar' : ' · arraste para girar · Ctrl + rodinha para zoom'),
+      (toque
+        ? ' · arraste de lado para girar · dois dedos aproximam e passeiam'
+        : ' · arraste para girar · Ctrl + rodinha aproxima onde está o mouse · botão direito passeia'),
   );
 
   /** O item como a maquete deve mostrar: com a opção que está sendo provada no lugar dele. */
