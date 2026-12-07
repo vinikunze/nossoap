@@ -111,5 +111,8 @@ MCP, registre também em `d1_migrations`.
   apaga o que é parecido. Se a borda não é lisa, não mexe. A foto sai em WebP
   (PNG no Safari antigo), com no máximo 768 px e 900 KB, e fica no D1 em
   base64 (`/api/fotos/:id?v=versão`, guardada no aparelho para sempre porque a
-  versão muda a cada troca). Na maquete, vira um recorte em pé que gira para a
-  câmera, no tamanho das medidas do item.
+  versão muda a cada troca). Na maquete, vira um sólido: `src/lib/contorno.ts`
+  acha o contorno do produto (marching squares numa grade de 72 px, com os
+  buracos, como o vão entre pernas) e o Three.js o estende na profundidade do
+  item (`ExtrudeGeometry`). A textura das laterais é a foto com a cor da beirada
+  "vazada" para o fundo, senão elas pegariam o transparente.

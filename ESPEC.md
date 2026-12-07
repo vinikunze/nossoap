@@ -125,12 +125,15 @@ redesenhada em metros em `shared/planta.ts`.
   - **Foto do produto**: no cadastro do item dá para escolher uma foto. O
     aparelho diminui a foto e tira o fundo liso (foto de loja, fundo branco)
     antes de enviar; foto com fundo de ambiente fica como está, e o app avisa.
-    Na maquete, a foto vira um recorte em pé, no **tamanho real** (largura,
-    altura e profundidade em cm, opcionais), virado sempre para a câmera,
-    com a sombra e a pegada no chão. Na lista, aparece em miniatura.
-  - Por que recorte e não modelo 3D: transformar uma foto em objeto 3D de
-    verdade pede um serviço de IA pago. O recorte é grátis e funciona
-    offline no aparelho.
+    Na maquete, a foto vira um **sólido no tamanho real** (largura, altura e
+    profundidade em cm, opcionais): o contorno do produto ganha a
+    profundidade dele, como biscoito cortado com forminha. A foto fica na
+    frente, as laterais esticam a cor da beirada e as costas têm a cor média
+    do produto. Na lista, aparece em miniatura.
+  - Primeiro (07/12) era um recorte chapado que girava para a câmera; o Vini
+    achou que parecia um print, e virou sólido no mesmo dia.
+  - Por que não um modelo 3D completo: as costas e os lados de verdade só
+    um serviço de IA pago adivinha. O sólido é grátis e é feito no aparelho.
   - Onde a foto aparece: no lugar da peça (o sofá da foto substitui o
     desenhado), dentro do armário ou gaveta, no apoio do cômodo ou, se o item
     for grande (40 cm de altura ou 60 de largura) e não tiver lugar na
