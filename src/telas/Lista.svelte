@@ -72,7 +72,7 @@
 </script>
 
 {#if comodo && areaDaPlanta(comodo.area)}
-  <div class="maquete"><Planta3D modo={areaDaPlanta(comodo.area)!.id} /></div>
+  <div class="maquete">{#key estado.versaoPlanta}<Planta3D modo={areaDaPlanta(comodo.area)!.id} />{/key}</div>
 {/if}
 
 {#if comodo}

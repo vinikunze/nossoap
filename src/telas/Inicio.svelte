@@ -23,7 +23,7 @@
   const essenciais = $derived(ordenar(estado.itens.filter((i) => !i.comprado && i.prioridade === 'essencial')));
 </script>
 
-<Planta3D modo="geral" />
+{#key estado.versaoPlanta}<Planta3D modo="geral" />{/key}
 
 <section class="heroi">
   <p class="rotulo">Falta gastar</p>

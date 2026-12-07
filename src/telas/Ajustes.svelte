@@ -7,6 +7,8 @@
   import Icone, { NOMES_ICONES } from '../lib/Icone.svelte';
   import { AREAS } from '../../shared/planta';
   import LinkPresentes from '../lib/LinkPresentes.svelte';
+  import MedidasReais from '../lib/MedidasReais.svelte';
+  import Agradecimentos from '../lib/Agradecimentos.svelte';
 
   // id do cômodo aberto para editar; 0 = criando um novo.
   let aberto = $state<number | null>(null);
@@ -176,8 +178,14 @@
 </section>
 
 <section>
+  <h2 class="secao">Medidas reais da planta</h2>
+  <MedidasReais />
+</section>
+
+<section>
   <h2 class="secao">Lista de presentes</h2>
   <LinkPresentes />
+  <div class="depois"><Agradecimentos /></div>
 </section>
 
 <section>
@@ -208,6 +216,7 @@
   .mini:disabled { opacity: 0.3; cursor: default; }
   .novo { display: flex; align-items: center; gap: var(--esp-2); width: 100%; min-height: 56px; border: 0; background: none; color: var(--marinho); font-weight: var(--fw-semi); }
   .arq { margin: var(--esp-5) 0 var(--esp-2); }
+  .depois { margin-top: var(--esp-3); }
 
   .form { display: grid; gap: var(--esp-4); padding: var(--esp-4) 0; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }

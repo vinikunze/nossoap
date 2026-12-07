@@ -79,7 +79,9 @@
     const e = espacoDaPeca(p);
     const larg = Math.round(e.largura * 100), fundo = Math.round(e.fundo * 100);
     const maior = !!((largura && largura > larg + 1) || (profundidade && profundidade > fundo + 1));
-    return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior };
+    // Cômodo medido com a trena: a planta já está no tamanho de verdade.
+    const medido = !!(a && (estado.medidas?.[a.id]?.largura_cm || estado.medidas?.[a.id]?.fundo_cm));
+    return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior, medido };
   });
 
   const cm = (v: number | null) => (v === null || Number.isNaN(v) ? null : Math.round(v));
@@ -256,7 +258,7 @@
     {#if espaco}
       <small class="espaco" class:maior={espaco.maior}>
         {#if espaco.maior}
-          Maior que o espaço desenhado para o {espaco.nome} ({espaco.larg} × {espaco.fundo} cm, largura × fundo). Vejam na maquete se bate em algo; a planta é aproximada, então meçam antes de comprar.
+          Maior que o espaço desenhado para o {espaco.nome} ({espaco.larg} × {espaco.fundo} cm, largura × fundo). Vejam na maquete se bate em algo{espaco.medido ? '.' : '; a planta é aproximada, então meçam antes de comprar (ou ponham as medidas do cômodo em Ajustes).'}
         {:else}
           Na maquete, vai no lugar do {espaco.nome}: espaço desenhado de {espaco.larg} × {espaco.fundo} cm (largura × fundo).
         {/if}
@@ -319,7 +321,12 @@
       <span><Gift size={16} aria-hidden="true" /> Pode ser presente</span>
     </label>
     <small>Aparece no link da lista de presentes (sem preço). Ver em Ajustes.</small>
-    {#if reserva}
+    {#if reserva?.recebido_em}
+      <p class="reserva">
+        Presente de <strong>{reserva.nome}</strong>{#if reserva.recado}{` “${reserva.recado}”`}{/if}.
+        {reserva.agradecido_em ? 'Vocês já agradeceram.' : 'Falta agradecer (lista em Ajustes).'}
+      </p>
+    {:else if reserva}
       <p class="reserva">
         <strong>{reserva.nome}</strong> disse que vai dar este.{#if reserva.recado}{` “${reserva.recado}”`}{/if}
         <button type="button" class="link" onclick={tirarReserva}>Tirar reserva</button>

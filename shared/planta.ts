@@ -98,8 +98,11 @@ export interface Area {
   moduloPadrao?: string;
 }
 
-export const LARGURA = 11.2;
-export const FUNDO = 6.15;
+/** Tamanho total da planta. Muda com as medidas reais (ver aplicarMedidas). */
+export let LARGURA = 11.2;
+export let FUNDO = 6.15;
+/** Espessura das paredes: a linha da planta passa no meio delas. */
+export const PAREDE = 0.12;
 
 /**
  * Paredes: segmentos [x1, z1, x2, z2]. Os vãos das portas já estão abertos.
@@ -610,8 +613,10 @@ export function conflitos(a: Area, caixas: Caixa[]): Conflito[] {
     if (!c.sujeito) return;
     const add = (tipo: TipoConflito, texto: string) => res.push({ id: c.id, nome: c.nome, tipo, texto });
     const p = plural(c.nome);
-    if (c.ret.w > a.ret.w + FOLGA || c.ret.d > a.ret.d + FOLGA) {
-      const [mov, lado] = c.ret.w > a.ret.w + FOLGA ? [c.ret.w, a.ret.w] : [c.ret.d, a.ret.d];
+    // O cômodo por dentro: a linha da planta passa no meio da parede.
+    const larg = a.ret.w - PAREDE, fundo = a.ret.d - PAREDE;
+    if (c.ret.w > larg + FOLGA || c.ret.d > fundo + FOLGA) {
+      const [mov, lado] = c.ret.w > larg + FOLGA ? [c.ret.w, larg] : [c.ret.d, fundo];
       add('tamanho', `${c.nome} ${p ? 'têm' : 'tem'} ${emCm(mov)} e o cômodo, ${emCm(lado)}`);
       return;
     }
@@ -700,4 +705,136 @@ export function caixasDe(a: Area, m: Montagem): Caixa[] {
     caixas.push({ id: n.chave, nome: n.item.nome, ret: n.ret, y: 0, h: n.item.altura_cm ? n.item.altura_cm / 100 : 0.5, sujeito: true });
   }
   return caixas;
+}
+
+// ---------- medidas reais (pedido do Vini em 07/12/2026) ----------
+//
+// A planta veio de uma imagem, com medidas arredondadas. Quando vocês medem
+// um cômodo com a trena (de parede a parede, por dentro), a planta inteira
+// estica ou encolhe por FAIXAS: a largura da cozinha muda a faixa de x em que
+// ela está, e tudo nessa faixa (paredes, portas, janelas, móveis, a área de
+// serviço embaixo) acompanha. Assim as paredes continuam se encontrando.
+//
+// Dois cômodos na mesma faixa (cozinha e área de serviço têm a mesma largura)
+// ou uma medida que é a soma de outras (o fundo da sala é o da cozinha mais o
+// da área de serviço) podem não bater: vale a medida que cobre menos faixas,
+// e a outra vira um aviso dizendo o que a maquete usou.
+
+export interface MedidaReal {
+  /** De parede a parede, ←→ na planta, em cm. */
+  largura_cm?: number | null;
+  /** De parede a parede, ↑↓ na planta, em cm. */
+  fundo_cm?: number | null;
+}
+export type MedidasReais = Partial<Record<AreaId, MedidaReal>>;
+
+export interface AvisoMedida {
+  area: AreaId;
+  eixo: 'largura' | 'fundo';
+  /** O que a maquete acabou usando, de parede a parede. */
+  usado_cm: number;
+  texto: string;
+}
+
+const ORIGINAL = structuredClone({ AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO });
+
+/** Medida por dentro, de parede a parede, como está desenhada (em cm). */
+export function medidaDaPlanta(id: AreaId): { largura_cm: number; fundo_cm: number } {
+  const r = ORIGINAL.AREAS.find((a) => a.id === id)!.ret;
+  return { largura_cm: Math.round((r.w - PAREDE) * 100), fundo_cm: Math.round((r.d - PAREDE) * 100) };
+}
+
+type Mapa = (v: number) => number;
+
+/** Resolve um eixo: devolve a função que leva a coordenada da planta para a real. */
+function resolverEixo(
+  bordas: number[],
+  medidas: { area: AreaId; ini: number; fim: number; valor: number }[],
+  eixo: 'largura' | 'fundo',
+  avisos: AvisoMedida[],
+): Mapa {
+  const plano = bordas.slice(1).map((b, i) => b - bordas[i]);
+  const real: (number | undefined)[] = plano.map(() => undefined);
+  const faixas = (ini: number, fim: number) => {
+    const ks: number[] = [];
+    for (let k = 0; k < plano.length; k++) if (bordas[k] >= ini - 1e-6 && bordas[k + 1] <= fim + 1e-6) ks.push(k);
+    return ks;
+  };
+  const ordem = medidas.map((m) => ({ ...m, ks: faixas(m.ini, m.fim) })).sort((a, b) => a.ks.length - b.ks.length);
+  for (const m of ordem) {
+    const presas = m.ks.filter((k) => real[k] !== undefined);
+    const livres = m.ks.filter((k) => real[k] === undefined);
+    const fixo = presas.reduce((s, k) => s + real[k]!, 0);
+    const resto = m.valor - fixo;
+    const doPlano = livres.reduce((s, k) => s + plano[k], 0);
+    // Sem faixa livre, ou o que sobra é absurdo (menos de 30% do desenho):
+    // fica o que já estava decidido.
+    if (!livres.length || resto < doPlano * 0.3) {
+      const usado = livres.reduce((s, k) => s + plano[k], fixo);
+      if (Math.abs(usado - m.valor) > 0.02) {
+        const usado_cm = Math.round((usado - PAREDE) * 100);
+        const nome = AREAS.find((a) => a.id === m.area)!.nome;
+        avisos.push({
+          area: m.area, eixo, usado_cm,
+          texto: `${eixo === 'largura' ? 'A largura' : 'O fundo'} de ${nome} não bate com os cômodos vizinhos: a maquete usou ${usado_cm} cm.`,
+        });
+      }
+      continue;
+    }
+    for (const k of livres) real[k] = (plano[k] * resto) / doPlano;
+  }
+  const novas = [bordas[0]];
+  plano.forEach((p, k) => novas.push(novas[k] + (real[k] ?? p)));
+  return (v: number) => {
+    let k = 0;
+    while (k < plano.length - 1 && v > bordas[k + 1]) k++;
+    return novas[k] + ((v - bordas[k]) * (novas[k + 1] - novas[k])) / plano[k];
+  };
+}
+
+/** As duas funções que esticam a planta, e os avisos das medidas que não bateram. */
+export function resolverMedidas(m: MedidasReais | null | undefined): { mx: Mapa; mz: Mapa; avisos: AvisoMedida[] } {
+  const retas = [...ORIGINAL.AREAS.map((a) => a.ret), ORIGINAL.CIRCULACAO];
+  const bordas = (f: (r: Ret) => number[]) => [...new Set(retas.flatMap(f).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
+  const bx = bordas((r) => [r.x, r.x + r.w]);
+  const bz = bordas((r) => [r.z, r.z + r.d]);
+  const lx: Parameters<typeof resolverEixo>[1] = [];
+  const lz: Parameters<typeof resolverEixo>[1] = [];
+  for (const a of ORIGINAL.AREAS) {
+    const med = m?.[a.id];
+    if (med?.largura_cm) lx.push({ area: a.id, ini: a.ret.x, fim: a.ret.x + a.ret.w, valor: med.largura_cm / 100 + PAREDE });
+    if (med?.fundo_cm) lz.push({ area: a.id, ini: a.ret.z, fim: a.ret.z + a.ret.d, valor: med.fundo_cm / 100 + PAREDE });
+  }
+  const avisos: AvisoMedida[] = [];
+  return { mx: resolverEixo(bx, lx, 'largura', avisos), mz: resolverEixo(bz, lz, 'fundo', avisos), avisos };
+}
+
+/**
+ * Estica a planta para as medidas reais. Mexe nos objetos exportados no
+ * lugar (AREAS, PAREDES, PORTAS...), a partir de uma cópia do desenho
+ * original: chamar de novo com outras medidas, ou com null, volta ao certo.
+ */
+export function aplicarMedidas(m: MedidasReais | null | undefined): AvisoMedida[] {
+  const { mx, mz, avisos } = resolverMedidas(m);
+  const ret = (o: Ret, alvo: Ret) => {
+    const x = mx(o.x), z = mz(o.z);
+    alvo.x = x; alvo.z = z; alvo.w = mx(o.x + o.w) - x; alvo.d = mz(o.z + o.d) - z;
+  };
+  ORIGINAL.AREAS.forEach((o, k) => {
+    const a = AREAS[k];
+    ret(o.ret, a.ret);
+    ret(o.apoio, a.apoio);
+    o.pecas.forEach((p, j) => ret(p.ret, a.pecas[j].ret));
+    o.modulos?.forEach((p, j) => ret(p.ret, a.modulos![j].ret));
+  });
+  ORIGINAL.PAREDES.forEach((o, k) => { PAREDES[k] = [mx(o[0]), mz(o[1]), mx(o[2]), mz(o[3])]; });
+  ORIGINAL.PORTAS.forEach((o, k) => {
+    const [linha, ao] = o.eixo === 'x' ? [mz, mx] : [mx, mz];
+    Object.assign(PORTAS[k], { linha: linha(o.linha), de: ao(o.de), ate: ao(o.ate) });
+  });
+  ORIGINAL.JANELAS.forEach((o, k) => { JANELAS[k].trecho = [mx(o.trecho[0]), mz(o.trecho[1]), mx(o.trecho[2]), mz(o.trecho[3])]; });
+  ret(ORIGINAL.CIRCULACAO, CIRCULACAO);
+  LARGURA = mx(ORIGINAL.LARGURA);
+  FUNDO = mz(ORIGINAL.FUNDO);
+  return avisos;
 }

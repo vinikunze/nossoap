@@ -453,3 +453,64 @@ describe('queda de preço', () => {
     expect(quedaDePreco(h(200, 300, 250))!.menor).toBe(false);
   });
 });
+
+import { aplicarMedidas, resolverMedidas, medidaDaPlanta, CIRCULACAO } from '../shared/planta';
+import * as planta from '../shared/planta';
+
+describe('medidas reais', () => {
+  const sala = () => AREAS.find((a) => a.id === 'sala')!;
+  const coz = () => AREAS.find((a) => a.id === 'cozinha')!;
+
+  it('sem medida, a planta fica como foi desenhada', () => {
+    const { mx, mz, avisos } = resolverMedidas(null);
+    for (const v of [0, 1.3, 2.45, 7, 11.2]) expect(mx(v)).toBeCloseTo(v);
+    for (const v of [0, 2.85, 6.15]) expect(mz(v)).toBeCloseTo(v);
+    expect(avisos).toEqual([]);
+    expect(medidaDaPlanta('cozinha')).toEqual({ largura_cm: 233, fundo_cm: 323 });
+  });
+
+  it('cozinha mais larga empurra a sala, as paredes e a porta junto', () => {
+    try {
+      aplicarMedidas({ cozinha: { largura_cm: 250 } });
+      expect(coz().ret.w).toBeCloseTo(2.62);
+      expect(sala().ret.x).toBeCloseTo(2.62);
+      expect(sala().ret.w).toBeCloseTo(2.8); // a sala não muda de tamanho
+      expect(AREAS.find((a) => a.id === 'servico')!.ret.w).toBeCloseTo(2.62); // mesma faixa
+      expect(planta.LARGURA).toBeCloseTo(11.37);
+      expect(PAREDES.some((p) => Math.abs(p[0] - 2.62) < 1e-9 && p[0] === p[2])).toBe(true);
+      // A porta de entrada (2,50 a 3,45) fica dentro da sala: anda junto.
+      const entrada = PORTAS.find((p) => p.id === 'entrada')!;
+      expect(entrada.ate - entrada.de).toBeCloseTo(0.95);
+      // Os móveis da cozinha esticam com ela, sem sair do cômodo.
+      for (const p of coz().pecas) expect(p.ret.x + p.ret.w).toBeLessThanOrEqual(coz().ret.x + coz().ret.w + 1e-9);
+    } finally {
+      aplicarMedidas(null);
+    }
+    expect(coz().ret.w).toBeCloseTo(2.45);
+    expect(planta.LARGURA).toBeCloseTo(11.2);
+    expect(CIRCULACAO.x).toBeCloseTo(5.25);
+    expect(JANELAS[0].trecho[0]).toBeCloseTo(0.6);
+  });
+
+  it('medida que não bate com os vizinhos vira aviso, e vale a mais simples', () => {
+    // Fundo da sala = cozinha + área de serviço. Medindo as três, a sala sobra.
+    const { mz, avisos } = resolverMedidas({ cozinha: { fundo_cm: 330 }, servico: { fundo_cm: 120 }, sala: { fundo_cm: 400 } });
+    expect(mz(3.35)).toBeCloseTo(3.42);
+    expect(mz(4.6)).toBeCloseTo(3.42 + 1.32);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatchObject({ area: 'sala', eixo: 'fundo', usado_cm: 462 });
+    // Cozinha e serviço na mesma faixa, com larguras diferentes.
+    const r = resolverMedidas({ cozinha: { largura_cm: 240 }, servico: { largura_cm: 250 } });
+    expect(r.avisos.map((a) => a.area)).toEqual(['servico']);
+  });
+
+  it('o aviso de tamanho usa o cômodo por dentro', () => {
+    // O sofá olha para x+: o fundo dele corre na largura da sala, que tem
+    // 2,80 na linha da planta e 2,68 de parede a parede.
+    const s = sala();
+    const sofa = item({ id: 1, nome: 'Sofá', largura_cm: 200, profundidade_cm: 275 });
+    const c = conflitos(s, caixasDe(s, montar(s, [sofa], {})));
+    expect(c[0]).toMatchObject({ tipo: 'tamanho' });
+    expect(c[0].texto).toContain('268 cm');
+  });
+});

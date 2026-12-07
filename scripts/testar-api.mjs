@@ -289,11 +289,52 @@ await pedir('DELETE', `itens/${presenteA.dados.id}/reserva`);
 conferir('o casal tira a reserva', !(await pedir('GET', 'dados')).dados.reservas.some((r) => r.item_id === presenteA.dados.id));
 const foraDeOrigem = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'X' }, { origin: 'https://malicioso.example' });
 conferir('reserva de outro site é recusada (403)', foraDeOrigem.status === 403, foraDeOrigem);
+// ---------- presentes recebidos e agradecimentos ----------
+const resV = await pedir('POST', `convite/${cod}/reservar`, { item_id: presenteA.dados.id, nome: 'Vó', recado: 'com carinho' });
+const agradCedo = await pedir('POST', `itens/${presenteA.dados.id}/agradecer`, { agradecido: true });
+conferir('não agradece o que ainda não chegou (404)', agradCedo.status === 404, agradCedo);
+const chegou = await pedir('POST', `itens/${presenteA.dados.id}/comprar`, { pago_centavos: 70000, presente_de: 'Vó Maria' });
+conferir('chegou de presente: comprado, sem valor pago', chegou.dados?.comprado === 1 && chegou.dados?.pago_centavos === null, chegou.dados);
+conferir('a reserva vira recebida, com o nome corrigido e o recado', chegou.dados?.reserva?.recebido_em && chegou.dados.reserva.nome === 'Vó Maria'
+  && chegou.dados.reserva.recado === 'com carinho' && chegou.dados.reserva.pelo_link === 1, chegou.dados?.reserva);
+conferir('o item recebido some do link', !(await pedir('GET', `convite/${cod}`)).dados.itens.some((i) => i.id === presenteA.dados.id));
+const desfDepois = await pedir('POST', `convite/${cod}/desfazer`, { item_id: presenteA.dados.id, codigo: resV.dados.codigo });
+conferir('depois de chegar, a reserva não se desfaz pelo link', desfDepois.status !== 200, desfDepois);
+const agr = await pedir('POST', `itens/${presenteA.dados.id}/agradecer`, { agradecido: true });
+conferir('marca agradecido', !!agr.dados?.agradecido_em, agr);
+const agrRuim = await pedir('POST', `itens/${presenteA.dados.id}/agradecer`, { agradecido: 'sim' });
+conferir('agradecer exige verdadeiro/falso (400)', agrRuim.status === 400, agrRuim);
+const desfChegou = await pedir('POST', `itens/${presenteA.dados.id}/desfazer`);
+conferir('desfazer: a reserva do link fica, sem recebido nem agradecido', desfChegou.dados?.reserva?.nome === 'Vó Maria'
+  && desfChegou.dados.reserva.recebido_em === null && desfChegou.dados.reserva.agradecido_em === null, desfChegou.dados?.reserva);
+await pedir('DELETE', `itens/${presenteA.dados.id}/reserva`);
+const avulso = await pedir('POST', `itens/${naoPresente}/comprar`, { pago_centavos: null, presente_de: 'Padrinho' });
+conferir('presente que não passou pelo link fica anotado', avulso.dados?.reserva?.pelo_link === 0 && avulso.dados.reserva.nome === 'Padrinho', avulso.dados?.reserva);
+const semQuem = await pedir('POST', `itens/${naoPresente}/comprar`, { presente_de: '   ' });
+conferir('presente exige quem deu (400)', semQuem.status === 400, semQuem);
+const desfAvulso = await pedir('POST', `itens/${naoPresente}/desfazer`);
+conferir('desfazer apaga a anotação', desfAvulso.dados?.reserva === null && !(await pedir('GET', 'dados')).dados.reservas.some((r) => r.item_id === naoPresente), desfAvulso.dados);
+
 const lk2 = await pedir('POST', 'presentes/link');
 conferir('trocar o link: o antigo para de abrir', lk2.dados.codigo !== cod && (await pedir('GET', `convite/${cod}`)).status === 404);
 await pedir('DELETE', 'presentes/link');
 conferir('desligar o link', (await pedir('GET', `convite/${lk2.dados.codigo}`)).status === 404);
 for (const i of [presenteA.dados.id, presenteComprado.dados.id, vigiado.dados.id]) await pedir('DELETE', `itens/${i}`);
+
+// ---------- medidas reais da planta ----------
+const med = await pedir('PUT', 'medidas', { cozinha: { largura_cm: 250, fundo_cm: null }, sala: { fundo_cm: 440 }, quarto1: null });
+conferir('guarda as medidas (só o que veio)', med.dados?.medidas?.cozinha?.largura_cm === 250 && med.dados.medidas.sala.fundo_cm === 440
+  && !('quarto1' in med.dados.medidas), med);
+conferir('as medidas vêm junto com a lista', JSON.stringify((await pedir('GET', 'dados')).dados.medidas) === JSON.stringify(med.dados.medidas));
+for (const [nome, corpo] of [['medida quebrada', { cozinha: { largura_cm: 250.5 } }], ['medida pequena demais', { sala: { fundo_cm: 10 } }], ['texto', { bwc: { largura_cm: '2m' } }]]) {
+  const r = await pedir('PUT', 'medidas', corpo);
+  conferir(`recusa ${nome} (400)`, r.status === 400, r);
+}
+const semMed = await pedir('PUT', 'medidas', {});
+conferir('sem medida nenhuma, volta ao desenho', semMed.dados?.medidas === null && (await pedir('GET', 'dados')).dados.medidas === null, semMed);
+const longe = await pedir('PUT', 'layout', { chave: 'peca:sala:sofa', area: 'sala', x: 11.5, z: 2, rot: 0 });
+conferir('posição além do desenho original é aceita (planta medida pode ser maior)', longe.status === 200, longe);
+await pedir('DELETE', `layout/${encodeURIComponent('peca:sala:sofa')}`);
 
 // Limpeza
 for (const i of [id, padrao.dados.id]) await pedir('DELETE', `itens/${i}`);

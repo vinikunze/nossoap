@@ -3,6 +3,7 @@
 
 import type { Comodo, Item, Layout, Opcao, Preco, Reserva } from '../../shared/tipos';
 import { api } from './api';
+import { aplicarMedidas, type AvisoMedida, type MedidasReais } from '../../shared/planta';
 
 class Estado {
   email = $state('');
@@ -18,6 +19,12 @@ class Estado {
   precos = $state<Preco[]>([]);
   /** Presentes que alguém do link disse que vai dar. */
   reservas = $state<Reserva[]>([]);
+  /** Medidas de trena dos cômodos. A planta já está esticada para elas. */
+  medidas = $state<MedidasReais | null>(null);
+  /** Medidas que não bateram com os vizinhos. */
+  avisosMedidas = $state<AvisoMedida[]>([]);
+  /** Muda a cada aplicarMedidas: quem desenha a planta redesenha. */
+  versaoPlanta = $state(0);
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
@@ -48,6 +55,14 @@ class Estado {
     this.opcoes = dados.opcoes ?? [];
     this.precos = dados.precos ?? [];
     this.reservas = dados.reservas ?? [];
+    this.trocarMedidas(dados.medidas ?? null);
+  }
+
+  trocarMedidas(m: MedidasReais | null) {
+    if (JSON.stringify(m) === JSON.stringify(this.medidas) && this.versaoPlanta) return;
+    this.medidas = m;
+    this.avisosMedidas = aplicarMedidas(m);
+    this.versaoPlanta++;
   }
 
   precosDo(tipo: 'item' | 'opcao', id: number): Preco[] {
@@ -61,6 +76,19 @@ class Estado {
 
   reservaDo(itemId: number): Reserva | undefined {
     return this.reservas.find((r) => r.item_id === itemId);
+  }
+
+  /** Troca (ou tira, com null) a reserva de um item pelo que o servidor devolveu. */
+  trocarReserva(itemId: number, r: Reserva | null) {
+    this.reservas = [...this.reservas.filter((x) => x.item_id !== itemId), ...(r ? [r] : [])];
+  }
+
+  /** Guarda o item que veio de comprar/desfazer, que traz a reserva junto. */
+  guardarComReserva(resposta: Item & { reserva?: Reserva | null }): Item {
+    const { reserva, ...item } = resposta;
+    this.guardar(item);
+    if (reserva !== undefined) this.trocarReserva(item.id, reserva);
+    return item;
   }
 
   opcoesDo(itemId: number): Opcao[] {
@@ -152,11 +180,14 @@ class Estado {
   async desfazer(item: Item) {
     try {
       const lancado = this.itens.find((x) => x.id === item.id)?.financas_id ?? item.financas_id;
-      this.guardar(await api.desfazer(item.id));
+      const presente = this.reservaDo(item.id)?.recebido_em;
+      this.guardarComReserva(await api.desfazer(item.id));
       // O lançamento no Nossas Finanças não é apagado daqui: dinheiro só se mexe lá.
       this.avisar(lancado
         ? `“${item.nome}” voltou para a lista. O lançamento no Nossas Finanças continua lá: apague por lá se não valeu.`
-        : `“${item.nome}” voltou para a lista.`);
+        : presente
+          ? `“${item.nome}” voltou para a lista e saiu dos presentes recebidos.`
+          : `“${item.nome}” voltou para a lista.`);
     } catch (e) {
       this.erro(e);
     }
