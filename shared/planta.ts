@@ -18,7 +18,7 @@
 // Item que não é peça nem cabe num módulo vai para o módulo padrão do cômodo
 // ou, se não houver, vira um pacotinho no APOIO.
 
-import type { Item } from './tipos';
+import type { Item, Layout } from './tipos';
 import { normalizar } from './texto';
 
 export type AreaId = 'cozinha' | 'servico' | 'sala' | 'bwc' | 'quarto1' | 'quarto2';
@@ -454,4 +454,57 @@ export function miniaturaDo(nomeDoItem: string): Miniatura {
   const nome = normalizar(nomeDoItem);
   const achou = melhor(MINIATURAS.map(([m, chaves]) => ({ m, chaves })), nome);
   return achou?.m ?? 'caixa';
+}
+
+// ---------- arrumar a maquete (pedido do Vini, 07/12/2026) ----------
+//
+// Os móveis soltos podem ser arrastados e girados. A posição escolhida fica
+// na tabela `layout` (chave → meio do móvel e voltas de 90°), igual para os
+// dois. Sem posição gravada, o móvel fica no lugar desenhado na planta.
+
+/** Coisas presas na parede ou no alto não saem do lugar (TV, quadro, aéreo…). */
+const PRESOS = new Set<Modelo>(['cortina', 'quadro', 'espelho', 'tv', 'armario_aereo', 'guarda_roupa']);
+
+export const pecaMovel = (p: Peca): boolean => !p.fixa && !(p.y && p.y > 0) && !PRESOS.has(p.modelo);
+
+export const chavePeca = (a: AreaId, p: Peca) => `peca:${a}:${p.id}`;
+export const chaveItem = (i: Pick<Item, 'id'>) => `item:${i.id}`;
+
+const GIRO: Frente[] = ['z+', 'x+', 'z-', 'x-'];
+export const girarFrente = (f: Frente, voltas: number): Frente => GIRO[(GIRO.indexOf(f) + voltas) % 4];
+
+/** Meio do retângulo. */
+export const meio = (r: Ret): [number, number] => [r.x + r.w / 2, r.z + r.d / 2];
+
+/** Põe o meio do móvel (de pegada w × d) de volta para dentro do cômodo. */
+export function prenderNaArea(a: Area, x: number, z: number, w: number, d: number): [number, number] {
+  const r = a.ret;
+  const solto = (v: number, ini: number, tam: number, meia: number) =>
+    tam <= 2 * meia ? ini + tam / 2 : Math.min(ini + tam - meia, Math.max(ini + meia, v));
+  return [solto(x, r.x, r.w, w / 2), solto(z, r.z, r.d, d / 2)];
+}
+
+/** A peça no lugar que o casal escolheu: girada e com o meio em (x, z). */
+export function pecaNoLugar(a: Area, p: Peca, l?: Pick<Layout, 'x' | 'z' | 'rot'>): Peca {
+  if (!l) return p;
+  const impar = l.rot % 2 === 1;
+  const w = impar ? p.ret.d : p.ret.w;
+  const d = impar ? p.ret.w : p.ret.d;
+  const [x, z] = prenderNaArea(a, l.x, l.z, w, d);
+  return { ...p, frente: girarFrente(p.frente ?? 'z+', l.rot), ret: { x: x - w / 2, z: z - d / 2, w, d } };
+}
+
+/**
+ * Item com foto que não é peça nem cabe num módulo: se é grande (40 cm de
+ * altura ou 60 de largura), fica de pé no chão e dá para arrastar; se não,
+ * vai para o apoio, como os pacotinhos.
+ */
+export const vaiNoChao = (i: Item): boolean => !!i.foto && ((i.altura_cm ?? 0) >= 40 || (i.largura_cm ?? 0) >= 60);
+
+/** Lugar inicial do k-ésimo item de chão: em volta do meio do cômodo. */
+export function lugarPadrao(a: Area, k: number): [number, number] {
+  const passos: [number, number][] = [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7], [0.7, 0.7], [-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7]];
+  const [dx, dz] = passos[k % passos.length];
+  const [cx, cz] = meio(a.ret);
+  return prenderNaArea(a, cx + dx, cz + dz, 0.4, 0.4);
 }

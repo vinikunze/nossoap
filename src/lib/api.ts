@@ -1,4 +1,4 @@
-import type { Comodo, Item, Prioridade } from '../../shared/tipos';
+import type { Comodo, Item, Layout, Prioridade } from '../../shared/tipos';
 
 export class ErroApi extends Error {
   constructor(public status: number, message: string) {
@@ -12,11 +12,13 @@ export const PRECISA_ENTRAR = 'nossoap:precisa-entrar';
 
 async function pedir<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
   let r: Response;
+  // Foto vai como bytes, com o tipo dela; o resto vai como JSON.
+  const binario = corpo instanceof Blob;
   try {
     r = await fetch(`/api/${caminho}`, {
       method: metodo,
-      headers: corpo === undefined ? {} : { 'content-type': 'application/json' },
-      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      headers: corpo === undefined ? {} : { 'content-type': binario ? corpo.type : 'application/json' },
+      body: corpo === undefined ? undefined : binario ? corpo : JSON.stringify(corpo),
       credentials: 'same-origin',
       // O Access redireciona para a tela de login quando a sessão expira.
       redirect: 'manual',
@@ -55,13 +57,20 @@ export interface DadosItem {
   pago_centavos?: number | null;
   link: string | null;
   obs: string | null;
+  largura_cm?: number | null;
+  altura_cm?: number | null;
+  profundidade_cm?: number | null;
 }
 
 export const api = {
   eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
-  dados: () => pedir<{ comodos: Comodo[]; itens: Item[] }>('GET', 'dados'),
+  dados: () => pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[] }>('GET', 'dados'),
+  salvarFoto: (id: number, foto: Blob) => pedir<Item>('PUT', `itens/${id}/foto`, foto),
+  apagarFoto: (id: number) => pedir<Item>('DELETE', `itens/${id}/foto`),
+  salvarLayout: (l: Layout) => pedir<Layout>('PUT', 'layout', l),
+  apagarLayout: (chave: string) => pedir('DELETE', `layout/${encodeURIComponent(chave)}`),
   criarItem: (i: DadosItem & { chave: string }) => pedir<Item>('POST', 'itens', i),
   editarItem: (id: number, i: DadosItem) => pedir<Item>('PUT', `itens/${id}`, i),
   apagarItem: (id: number) => pedir('DELETE', `itens/${id}`),
@@ -76,3 +85,6 @@ export const api = {
 export function novaChave(): string {
   return crypto.randomUUID();
 }
+
+/** Endereço da foto de um item (a versão no endereço deixa o navegador guardar). */
+export const enderecoFoto = (i: Pick<Item, 'id' | 'foto'>) => (i.foto ? `/api/fotos/${i.id}?v=${encodeURIComponent(i.foto)}` : null);

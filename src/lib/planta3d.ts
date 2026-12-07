@@ -17,9 +17,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, distribuir, situacao, miniaturaDo,
+  pecaMovel, pecaNoLugar, prenderNaArea, chavePeca, chaveItem, vaiNoChao, lugarPadrao, meio,
+  pecaDoItem,
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
-import type { Item } from '../../shared/tipos';
+import type { Item, Layout } from '../../shared/tipos';
+import { enderecoFoto } from './api';
 
 export interface InfoArea {
   id: AreaId;
@@ -38,6 +41,21 @@ export interface Opcoes {
   aoEscolherItem?: (item: Item) => void;
   /** Um armário ou gaveta abriu (com o que tem dentro) ou fechou (null). */
   aoAbrirModulo?: (m: ModuloAberto | null) => void;
+  /** Posições que o casal escolheu para os móveis (chave → lugar). */
+  layout?: Record<string, Layout>;
+  /** Modo arrumar: soltou um móvel num lugar novo, ou girou. */
+  aoMoverMovel?: (l: Layout) => void;
+  /** Modo arrumar: "voltar para o lugar da planta". */
+  aoVoltarMovel?: (chave: string) => void;
+  /** Modo arrumar: móvel escolhido (ou nenhum). */
+  aoSelecionar?: (m: MovelEscolhido | null) => void;
+}
+
+export interface MovelEscolhido {
+  chave: string;
+  nome: string;
+  /** Já saiu do lugar da planta (dá para voltar). */
+  movido: boolean;
 }
 
 export interface ModuloAberto {
@@ -48,7 +66,11 @@ export interface ModuloAberto {
 }
 
 export interface Planta {
-  atualizar(areas: InfoArea[]): void;
+  atualizar(areas: InfoArea[], layout?: Record<string, Layout>): void;
+  /** Liga ou desliga o modo de arrastar os móveis. */
+  arrumar(ligado: boolean): void;
+  girarEscolhido(): void;
+  voltarEscolhido(): void;
   /** fator < 1 aproxima, > 1 afasta. */
   aproximar(fator: number): void;
   /** Volta para a vista inicial. */
@@ -390,6 +412,14 @@ function cama(g: THREE.Object3D, w: number, d: number, m: Mats, travesseiros: 1 
   caixa(g, w + 0.08, 1.05, 0.08, m.madeiraEscura, 0, 0, -d / 2 - 0.02);
 }
 
+/** Nome para mostrar quando o móvel não é de nenhum item da lista (decoração). */
+const NOME_MODELO: Partial<Record<Peca['modelo'], string>> = {
+  geladeira: 'Geladeira', fogao: 'Fogão', bancada: 'Bancada', lavadora: 'Máquina de lavar', varal: 'Varal',
+  sofa: 'Sofá', mesa: 'Mesa', cadeiras: 'Cadeiras', tapete: 'Tapete', rack: 'Rack', mesa_centro: 'Mesa de centro',
+  luminaria: 'Luminária', planta: 'Planta', cama_casal: 'Cama de casal', cama_solteiro: 'Cama de solteiro',
+  criados: 'Criados-mudos', comoda: 'Cômoda', escrivaninha: 'Escrivaninha', cadeira: 'Cadeira', lixeira: 'Lixeira',
+};
+
 const DE_PAREDE = new Set<Peca['modelo']>(['cortina', 'quadro', 'espelho', 'tv', 'armario_aereo', 'guarda_roupa']);
 const DIRECAO: Record<Frente, [number, number]> = { 'x+': [1, 0], 'x-': [-1, 0], 'z+': [0, 1], 'z-': [0, -1] };
 
@@ -512,6 +542,16 @@ function virarFantasma(g: THREE.Object3D, fantasma: THREE.Material, contorno: TH
     mesh.add(linhas);
   }
 }
+
+/** Contorno de um retângulo no chão, com o meio na origem. */
+function retangulo(w: number, d: number, m: THREE.LineBasicMaterial): THREE.LineLoop {
+  const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), m);
+  l.raycast = () => {};
+  return l;
+}
+
+const arred = (v: number) => Math.round(v * 1000) / 1000;
 
 // ---------- montagem ----------
 
@@ -731,17 +771,129 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   // Peças fixas (vêm com o apartamento).
   for (const a of areasVisiveis) for (const p of a.pecas) if (p.fixa) mundo.add(construirPeca(p, mats));
 
+  // ---------- fotos dos produtos ----------
+  //
+  // A foto (já sem fundo) vira um recorte de papelão em pé, no tamanho real,
+  // que gira para ficar sempre de frente para a câmera. No chão, uma sombra
+  // com a pegada do produto (largura × profundidade). Reconstruir um modelo
+  // 3D de verdade a partir de uma foto pediria um serviço de IA pago.
+
+  const carregador = new THREE.TextureLoader();
+  const texturas = new Map<string, Promise<THREE.Texture>>();
+  function textura(url: string): Promise<THREE.Texture> {
+    let t = texturas.get(url);
+    if (!t) {
+      t = carregador.loadAsync(url).then((tx) => {
+        tx.colorSpace = THREE.SRGBColorSpace;
+        tx.anisotropy = 4;
+        return tx;
+      });
+      t.catch(() => texturas.delete(url));
+      texturas.set(url, t);
+    }
+    return t;
+  }
+  const sombraTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const gr = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(20,33,61,0.32)');
+    gr.addColorStop(0.7, 'rgba(20,33,61,0.12)');
+    gr.addColorStop(1, 'rgba(20,33,61,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const sombraMat = new THREE.MeshBasicMaterial({ map: sombraTex, transparent: true, depthWrite: false });
+  /** Recortes que giram para a câmera. */
+  const cartazes: THREE.Object3D[] = [];
+  /** Muda a cada montagem: foto que chega atrasada de uma montagem velha é ignorada. */
+  let geracao = 0;
+
+  interface Tamanho { w?: number; h?: number; d?: number }
+  const metros = (cm: number | null) => (cm ? cm / 100 : undefined);
+  const tamanhoDo = (i: Item): Tamanho => ({ w: metros(i.largura_cm), h: metros(i.altura_cm), d: metros(i.profundidade_cm) });
+
+  /**
+   * Recorte em pé. Tamanho: a altura informada (a largura sai da proporção
+   * da foto); sem altura, a largura; sem nenhuma, `t.h` de quem chamou.
+   * `caber` encolhe para caber numa prateleira ou gaveta.
+   */
+  function cartaz(item: Item, t: Tamanho, comprado: boolean, caber?: { w: number; h: number }): THREE.Group {
+    const g = new THREE.Group();
+    const pe = new THREE.Group();
+    g.add(pe);
+    cartazes.push(pe);
+    const minha = geracao;
+    textura(enderecoFoto(item)!).then((tx) => {
+      if (parado || minha !== geracao) return;
+      const img = tx.image as { width: number; height: number };
+      const prop = img.width / img.height || 1;
+      let h = t.h ?? (t.w ? t.w / prop : caber ? caber.h : 0.4);
+      let w = h * prop;
+      if (caber) {
+        const k = Math.min(1, caber.h / h, caber.w / w);
+        h *= k;
+        w *= k;
+      }
+      const mat = new THREE.MeshBasicMaterial({
+        map: tx, transparent: true, alphaTest: 0.1, side: THREE.DoubleSide,
+        // Falta comprar: meio apagado, como os fantasmas.
+        opacity: comprado ? 1 : 0.72, depthWrite: comprado,
+      });
+      const plano = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      plano.position.y = h / 2;
+      plano.userData.descartar = true;
+      pe.add(plano);
+      pedirQuadro();
+    }).catch(() => {});
+    return g;
+  }
+
+  /** Sombra e pegada no chão (largura × profundidade); falta comprar ganha o contorno dourado. */
+  function pegadaNoChao(g: THREE.Object3D, w: number, d: number, comprado: boolean) {
+    const s = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.2, d * 1.2), sombraMat);
+    s.rotation.x = -Math.PI / 2;
+    s.position.y = 0.004;
+    s.raycast = () => {};
+    g.add(s);
+    if (!comprado) {
+      const linha = retangulo(w, d, contorno);
+      linha.position.y = 0.006;
+      g.add(linha);
+    }
+  }
+
+  const posCartaz = new THREE.Vector3();
+  const giroPai = new THREE.Quaternion();
+  const eulerPai = new THREE.Euler();
+  function virarCartazes() {
+    if (!cartazes.length) return;
+    cena.updateMatrixWorld();
+    for (const c of cartazes) {
+      c.getWorldPosition(posCartaz);
+      c.parent!.getWorldQuaternion(giroPai);
+      eulerPai.setFromQuaternion(giroPai, 'YXZ');
+      c.rotation.y = Math.atan2(camera.position.x - posCartaz.x, camera.position.z - posCartaz.z) - eulerPai.y;
+    }
+  }
+
   // Peças da lista: refeitas a cada atualização.
   let lista = new THREE.Group();
   mundo.add(lista);
   const tocaveis: THREE.Object3D[] = [];
+  /** O que dá para arrastar no modo arrumar. */
+  const moveis: THREE.Object3D[] = [];
+  let layout: Record<string, Layout> = opcoes.layout ?? {};
   /** Coisas encostadas na parede: somem quando a câmera fica atrás delas. */
   const deParede: { g: THREE.Group; frente: Frente; centro: THREE.Vector2 }[] = [];
   let infos: InfoArea[] = opcoes.areas;
 
   function limpar(o: THREE.Object3D) {
     o.traverse((x) => {
-      if (x instanceof THREE.Mesh || x instanceof THREE.LineSegments) x.geometry.dispose();
+      if (x instanceof THREE.Mesh || x instanceof THREE.Line) x.geometry.dispose();
+      if (x instanceof THREE.Mesh && x.userData.descartar) (x.material as THREE.Material).dispose();
     });
   }
 
@@ -752,6 +904,10 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     mundo.add(lista);
     tocaveis.length = 0;
     deParede.length = 0;
+    moveis.length = 0;
+    cartazes.length = 0;
+    geracao++;
+    arrasto = null;
     estados.clear();
     for (const a of areasVisiveis) {
       const info = infos.find((i) => i.id === a.id);
@@ -759,23 +915,53 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const { pecas, modulos, pequenos } = distribuir(a, info.itens);
       for (const p of a.pecas) {
         if (p.fixa) continue;
+        const movel = pecaMovel(p);
+        const chave = chavePeca(a.id, p);
+        // No lugar que vocês escolheram (ou no da planta, se nunca mexeram).
+        const lugar = movel ? pecaNoLugar(a, p, layout[chave]) : p;
         const itens = pecas.get(p.id);
         const s = situacao(itens);
-        const g = construirPeca(p, mats);
-        if (s === 'vazio') {
-          // Fora da lista: aparece como decoração, para o cômodo não ficar vazio.
-          virarArgila(g, mats.argila);
-          g.userData = { area: a.id };
+        // A foto só vale para a peça do item: "Mesa com 6 cadeiras" com foto
+        // mostra a foto na mesa, e as cadeiras continuam desenhadas.
+        const comFoto = itens?.find((i) => i.foto && pecaDoItem(a, i.nome) === p);
+        let g: THREE.Group;
+        let pegada = { w: lugar.ret.w, d: lugar.ret.d };
+        if (comFoto) {
+          const tam = tamanhoDo(comFoto);
+          const deLado = lugar.frente === 'x+' || lugar.frente === 'x-';
+          // Largura ao longo da frente; sem medida, a do lugar da planta.
+          const larg = tam.w ?? (deLado ? lugar.ret.d : lugar.ret.w);
+          const fundo = tam.d ?? (deLado ? lugar.ret.w : lugar.ret.d);
+          pegada = deLado ? { w: fundo, d: larg } : { w: larg, d: fundo };
+          const [cx, cz] = prenderNaArea(a, ...meio(lugar.ret), pegada.w, pegada.d);
+          g = new THREE.Group();
+          g.position.set(cx, lugar.y ?? 0, cz);
+          const chao = new THREE.Group();
+          chao.rotation.y = ROTACAO[lugar.frente ?? 'z+'];
+          g.add(chao);
+          pegadaNoChao(chao, larg, fundo, s === 'comprado');
+          g.add(cartaz(comFoto, { w: tam.w, h: tam.h ?? (tam.w ? undefined : p.h) }, s === 'comprado'));
         } else {
-          if (s === 'falta') virarFantasma(g, fantasma, contorno);
+          g = construirPeca(lugar, mats);
+          // Fora da lista: aparece como decoração, para o cômodo não ficar vazio.
+          if (s === 'vazio') virarArgila(g, mats.argila);
+          else if (s === 'falta') virarFantasma(g, fantasma, contorno);
+        }
+        if (s === 'vazio') g.userData = { area: a.id };
+        else {
           g.userData = { itens, area: a.id, nome: itens!.map((i) => i.nome).join(' + '), comprado: s === 'comprado' };
           tocaveis.push(g);
         }
-        if (DE_PAREDE.has(p.modelo)) deParede.push({ g, frente: p.frente ?? 'z+', centro: new THREE.Vector2(p.ret.x + p.ret.w / 2, p.ret.z + p.ret.d / 2) });
+        if (movel) {
+          Object.assign(g.userData, { chave, rot: layout[chave]?.rot ?? 0, pegada, nomeMovel: g.userData.nome ?? NOME_MODELO[p.modelo] ?? 'Móvel' });
+          moveis.push(g);
+        }
+        if (DE_PAREDE.has(p.modelo)) deParede.push({ g, frente: lugar.frente ?? 'z+', centro: new THREE.Vector2(...meio(lugar.ret)) });
         lista.add(g);
       }
       for (const mod of a.modulos ?? []) construirModulo(a, mod, modulos.get(mod.id) ?? []);
-      pacotinhos(a, pequenos);
+      pequenos.filter(vaiNoChao).forEach((item, k) => itemNoChao(a, item, k));
+      pacotinhos(a, pequenos.filter((i) => !vaiNoChao(i)));
     }
     // O módulo que estava aberto continua aberto, com o conteúdo atualizado.
     if (aberto) {
@@ -783,10 +969,36 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       if (est) opcoes.aoAbrirModulo?.({ id: aberto, area: est.area, nome: est.nome, itens: est.itens });
       else {
         aberto = null;
+        voltarCamera();
         opcoes.aoAbrirModulo?.(null);
       }
     }
+    if (arrumando) escolher(escolhido);
     pedirQuadro();
+  }
+
+  /** Item com foto, grande e sem lugar na planta: fica de pé no chão, e dá para arrastar. */
+  function itemNoChao(a: Area, item: Item, k: number) {
+    const chave = chaveItem(item);
+    const l = layout[chave];
+    const tam = tamanhoDo(item);
+    const rot = l?.rot ?? 0;
+    const larg = tam.w ?? 0.5;
+    const fundo = tam.d ?? Math.min(larg, 0.5);
+    const pegada = rot % 2 ? { w: fundo, d: larg } : { w: larg, d: fundo };
+    const [x0, z0] = l ? [l.x, l.z] : lugarPadrao(a, k);
+    const [x, z] = prenderNaArea(a, x0, z0, pegada.w, pegada.d);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const chao = new THREE.Group();
+    chao.rotation.y = (rot * Math.PI) / 2;
+    g.add(chao);
+    pegadaNoChao(chao, larg, fundo, !!item.comprado);
+    g.add(cartaz(item, tam, !!item.comprado));
+    g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada, nomeMovel: item.nome };
+    lista.add(g);
+    tocaveis.push(g);
+    moveis.push(g);
   }
 
   // ---------- móveis planejados: armários, gavetas e bancadas ----------
@@ -803,6 +1015,12 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
   const estados = new Map<string, EstadoModulo>();
   let aberto: string | null = null;
+  /** Onde a câmera estava antes de abrir: ao fechar, ela volta para lá. */
+  let antesDeAbrir: { alvo: THREE.Vector3; posicao: THREE.Vector3 } | null = null;
+  function voltarCamera() {
+    if (antesDeAbrir) voarPara(antesDeAbrir.alvo, antesDeAbrir.posicao);
+    antesDeAbrir = null;
+  }
   const lembrarAberto = new Map<string, number>();
 
   function construirModulo(a: Area, mod: Modulo, itens: Item[]) {
@@ -835,13 +1053,16 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
         const nivel = niveis[Math.floor(i / porNivel) % niveis.length];
         const camada = Math.floor(i / (porNivel * niveis.length));
         const resto = i % porNivel;
-        const mini = miniatura(miniaturaDo(item.nome), c * 0.9, nivel.hMax, mats, item.nome);
+        // Com foto: o recorte do produto, no tamanho real se couber.
+        const mini = item.foto
+          ? cartaz(item, tamanhoDo(item), !!item.comprado, { w: c * 0.95, h: nivel.hMax * 0.95 })
+          : miniatura(miniaturaDo(item.nome), c * 0.9, nivel.hMax, mats, item.nome);
         mini.position.set(
           -larg / 2 + ((resto % cols) + 0.5) * (larg / cols),
           nivel.y + camada * c * 0.35,
           z0 - fundo / 2 + (Math.floor(resto / cols) + 0.5) * (fundo / linhas),
         );
-        if (!item.comprado) virarFantasma(mini, fantasma, contorno);
+        if (!item.comprado && !item.foto) virarFantasma(mini, fantasma, contorno);
         mini.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado };
         pai.add(mini);
         tocaveis.push(mini);
@@ -921,8 +1142,11 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (aberto && estados.has(aberto)) estados.get(aberto)!.alvo = 0;
     if (aberto === chave) {
       aberto = null;
+      voltarCamera();
       opcoes.aoAbrirModulo?.(null);
     } else {
+      // Trocar de gaveta não muda o "voltar": fechar leva para antes da primeira.
+      if (!aberto) antesDeAbrir = { alvo: controles.target.clone(), posicao: camera.position.clone() };
       aberto = chave;
       const est = estados.get(chave)!;
       est.alvo = 1;
@@ -966,9 +1190,14 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const z = ap.z + Math.floor(resto / cols) * passo + passo / 2 + (ap.d - linhas * passo) / 2;
       const g = new THREE.Group();
       g.position.set(x, ap.y + camada * 0.13, z);
-      caixa(g, 0.15, 0.12, 0.15, mats.dourado);
-      caixa(g, 0.155, 0.02, 0.155, mats.creme, 0, 0.05);
-      if (!item.comprado) virarFantasma(g, fantasma, contorno);
+      if (item.foto) {
+        // Com foto: o produto em pé, no tamanho real (até uns 45 cm).
+        g.add(cartaz(item, tamanhoDo(item), !!item.comprado, { w: passo * 1.6, h: 0.45 }));
+      } else {
+        caixa(g, 0.15, 0.12, 0.15, mats.dourado);
+        caixa(g, 0.155, 0.02, 0.155, mats.creme, 0, 0.05);
+        if (!item.comprado) virarFantasma(g, fantasma, contorno);
+      }
       g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado };
       lista.add(g);
       tocaveis.push(g);
@@ -1204,6 +1433,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (controles.update()) continuar = true;
     if (animarModulos()) continuar = true;
     esconderParedesDaFrente();
+    virarCartazes();
     renderer.render(cena, camera);
     posicionarRotulos();
     if (continuar) pedirQuadro();
@@ -1218,10 +1448,14 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   const ponteiro = new THREE.Vector2();
   let inicioToque: { x: number; y: number } | null = null;
 
-  function acertar(e: PointerEvent): { area?: AreaId; peca?: THREE.Object3D; modulo?: string } {
+  function apontar(e: PointerEvent) {
     const r = tela.getBoundingClientRect();
     ponteiro.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raio.setFromCamera(ponteiro, camera);
+  }
+
+  function acertar(e: PointerEvent): { area?: AreaId; peca?: THREE.Object3D; modulo?: string } {
+    apontar(e);
     const alvos = [...tocaveis, ...pisos.values()];
     for (const hit of raio.intersectObjects(alvos, true)) {
       // Na visão geral, o que está acima do corte não existe.
@@ -1245,6 +1479,11 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
   function aoMover(e: PointerEvent) {
     if (e.pointerType !== 'mouse' || e.buttons) return;
+    if (arrumando) {
+      tela.style.cursor = acertarMovel(e) ? 'move' : 'grab';
+      dica.hidden = true;
+      return;
+    }
     const { area: a, peca, modulo } = acertar(e);
     if (geral) {
       const ok = a && infos.find((i) => i.id === a)?.temComodo;
@@ -1276,6 +1515,12 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     const arrastou = Math.hypot(e.clientX - inicioToque.x, e.clientY - inicioToque.y) > 6;
     inicioToque = null;
     if (arrastou) return;
+    // Arrumando, o toque num móvel é pego antes (aoApertarArrumando); aqui
+    // chega o toque no vazio, que desfaz a escolha.
+    if (arrumando) {
+      escolher(null);
+      return;
+    }
     const { area: a, peca, modulo } = acertar(e);
     if (geral) {
       if (a && infos.find((i) => i.id === a)?.temComodo) opcoes.aoEscolherArea?.(a);
@@ -1283,6 +1528,11 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     }
     if (modulo && !peca) {
       alternarModulo(modulo);
+      return;
+    }
+    // Toque fora (no chão, na parede) com uma gaveta aberta: fecha e volta.
+    if (!peca && aberto) {
+      alternarModulo(aberto);
       return;
     }
     if (peca) {
@@ -1301,6 +1551,131 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     inicioToque = null;
   }
 
+  // ---------- arrumar: arrastar e girar os móveis ----------
+
+  let arrumando = false;
+  let escolhido: string | null = null;
+  let marcas: THREE.Group | null = null;
+  let arrasto: { g: THREE.Object3D; area: Area; dx: number; dz: number; id: number; x0: number; y0: number; moveu: boolean } | null = null;
+  const chaoPlano = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const noChao = new THREE.Vector3();
+  const linhaEscolhido = new THREE.LineBasicMaterial({ color: COR.dourado });
+  const linhaMovel = new THREE.LineBasicMaterial({ color: 0xa07a12, transparent: true, opacity: 0.4 });
+  const fundoEscolhido = new THREE.MeshBasicMaterial({ color: COR.dourado, transparent: true, opacity: 0.2, depthWrite: false });
+
+  /** Contorno no chão de tudo que dá para arrastar; o escolhido, cheio. */
+  function desenharMarcas() {
+    if (marcas) {
+      limpar(marcas);
+      marcas.removeFromParent();
+      marcas = null;
+    }
+    if (arrumando) {
+      marcas = new THREE.Group();
+      for (const g of moveis) {
+        const { w, d } = g.userData.pegada as { w: number; d: number };
+        const sel = g.userData.chave === escolhido;
+        const r = retangulo(w + 0.06, d + 0.06, sel ? linhaEscolhido : linhaMovel);
+        r.position.set(g.position.x, 0.012, g.position.z);
+        r.userData.chave = g.userData.chave;
+        marcas.add(r);
+        if (sel) {
+          const f = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.06, d + 0.06), fundoEscolhido);
+          f.rotation.x = -Math.PI / 2;
+          f.position.set(g.position.x, 0.008, g.position.z);
+          f.raycast = () => {};
+          f.userData.chave = g.userData.chave;
+          marcas.add(f);
+        }
+      }
+      mundo.add(marcas);
+    }
+    pedirQuadro();
+  }
+
+  function escolher(chave: string | null) {
+    const g = chave ? moveis.find((m) => m.userData.chave === chave) : undefined;
+    escolhido = g ? chave : null;
+    opcoes.aoSelecionar?.(g ? { chave: chave!, nome: g.userData.nomeMovel, movido: !!layout[chave!] } : null);
+    desenharMarcas();
+  }
+
+  function acertarMovel(e: PointerEvent): THREE.Object3D | null {
+    apontar(e);
+    for (const hit of raio.intersectObjects(moveis, true)) {
+      let o: THREE.Object3D | null = hit.object;
+      while (o && !o.userData.chave) o = o.parent;
+      if (o) return o;
+    }
+    return null;
+  }
+
+  /** Ponto do chão embaixo do dedo, em metros da planta. */
+  function pontoNoChao(e: PointerEvent): THREE.Vector3 | null {
+    apontar(e);
+    if (!raio.ray.intersectPlane(chaoPlano, noChao)) return null;
+    return noChao.set(noChao.x + LARGURA / 2, 0, noChao.z + FUNDO / 2);
+  }
+
+  // Registrado em captura: pega o dedo antes dos controles da câmera. No
+  // vazio, deixa passar, e arrastar o vazio continua girando a maquete.
+  function aoApertarArrumando(e: PointerEvent) {
+    if (!arrumando) return;
+    if (arrasto) {
+      e.stopImmediatePropagation(); // segundo dedo no meio do arrasto
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const g = acertarMovel(e);
+    const p = g && pontoNoChao(e);
+    if (!g || !p) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    tela.setPointerCapture(e.pointerId);
+    const area = AREAS.find((a) => a.id === g.userData.area)!;
+    arrasto = { g, area, dx: g.position.x - p.x, dz: g.position.z - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false };
+    if (escolhido !== g.userData.chave) escolher(g.userData.chave);
+    tela.style.cursor = 'grabbing';
+  }
+
+  function aoArrastar(e: PointerEvent) {
+    if (!arrasto || e.pointerId !== arrasto.id) return;
+    if (!arrasto.moveu && Math.hypot(e.clientX - arrasto.x0, e.clientY - arrasto.y0) < 4) return;
+    arrasto.moveu = true;
+    const p = pontoNoChao(e);
+    if (!p) return;
+    const { w, d } = arrasto.g.userData.pegada as { w: number; d: number };
+    const [x, z] = prenderNaArea(arrasto.area, p.x + arrasto.dx, p.z + arrasto.dz, w, d);
+    arrasto.g.position.x = x;
+    arrasto.g.position.z = z;
+    for (const m of marcas?.children ?? []) {
+      if (m.userData.chave === escolhido) m.position.set(x, m.position.y, z);
+    }
+    pedirQuadro();
+  }
+
+  function aoSoltarArrasto(e: PointerEvent) {
+    if (!arrasto || e.pointerId !== arrasto.id) return;
+    const { g, moveu, area } = arrasto;
+    arrasto = null;
+    tela.style.cursor = 'move';
+    if (tela.hasPointerCapture(e.pointerId)) tela.releasePointerCapture(e.pointerId);
+    if (moveu) opcoes.aoMoverMovel?.({ chave: g.userData.chave, area: area.id, x: arred(g.position.x), z: arred(g.position.z), rot: g.userData.rot ?? 0 });
+  }
+
+  function aoTeclar(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (document.querySelector('[role="dialog"]')) return; // a gaveta de item fecha primeiro
+    if (aberto) alternarModulo(aberto);
+    else if (arrumando && escolhido) escolher(null);
+  }
+
+  tela.addEventListener('pointerdown', aoApertarArrumando, { capture: true });
+  tela.addEventListener('pointermove', aoArrastar);
+  tela.addEventListener('pointerup', aoSoltarArrasto);
+  tela.addEventListener('pointercancel', aoSoltarArrasto);
+  window.addEventListener('keydown', aoTeclar);
+
   tela.addEventListener('pointermove', aoMover);
   tela.addEventListener('pointerdown', aoApertar);
   tela.addEventListener('pointerup', aoSoltar);
@@ -1315,10 +1690,34 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   ajustarTamanho();
 
   return {
-    atualizar(novas) {
+    atualizar(novas, novoLayout) {
       infos = novas;
+      if (novoLayout) layout = novoLayout;
       montarRotulos();
       montarLista();
+    },
+    arrumar(ligado) {
+      if (geral) return;
+      if (ligado && aberto) alternarModulo(aberto);
+      arrumando = ligado;
+      arrasto = null;
+      // Arrumando, o dedo na maquete é para mexer nela, não para rolar a página.
+      tela.style.touchAction = ligado ? 'none' : 'pan-y';
+      tela.style.cursor = ligado ? 'grab' : '';
+      dica.hidden = true;
+      escolher(null);
+    },
+    girarEscolhido() {
+      const g = moveis.find((m) => m.userData.chave === escolhido);
+      if (!g) return;
+      const area = AREAS.find((a) => a.id === g.userData.area)!;
+      const { w, d } = g.userData.pegada as { w: number; d: number };
+      // Girado, a largura vira fundo: confere de novo se cabe no cômodo.
+      const [x, z] = prenderNaArea(area, g.position.x, g.position.z, d, w);
+      opcoes.aoMoverMovel?.({ chave: escolhido!, area: area.id, x: arred(x), z: arred(z), rot: ((g.userData.rot ?? 0) + 1) % 4 });
+    },
+    voltarEscolhido() {
+      if (escolhido && layout[escolhido]) opcoes.aoVoltarMovel?.(escolhido);
     },
     aproximar(fator) {
       const v = camera.position.clone().sub(controles.target);
@@ -1333,6 +1732,8 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       if (aberto) alternarModulo(aberto);
     },
     recentrar() {
+      antesDeAbrir = null;
+      if (aberto) alternarModulo(aberto);
       voo = null;
       mexeu = false;
       entrada = 1;
@@ -1353,8 +1754,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       tela.removeEventListener('pointerdown', aoApertar);
       tela.removeEventListener('pointerup', aoSoltar);
       tela.removeEventListener('pointerleave', aoSair);
+      tela.removeEventListener('pointerdown', aoApertarArrumando, { capture: true });
+      tela.removeEventListener('pointermove', aoArrastar);
+      tela.removeEventListener('pointerup', aoSoltarArrasto);
+      tela.removeEventListener('pointercancel', aoSoltarArrasto);
+      window.removeEventListener('keydown', aoTeclar);
+      for (const t of texturas.values()) t.then((tx) => tx.dispose()).catch(() => {});
+      sombraTex.dispose();
       cena.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+        if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
           o.geometry.dispose();
           const m = o.material;
           (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose());

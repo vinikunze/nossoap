@@ -101,10 +101,51 @@ conferir('cômodo sem maquete', semArea.status === 200 && semArea.dados.area ===
 const apagarVazio = await pedir('DELETE', `comodos/${varanda.dados.id}`);
 conferir('apaga cômodo vazio', apagarVazio.status === 200, apagarVazio);
 
+// Medidas, foto e posição na maquete
+const medido = await pedir('PUT', `itens/${padrao.dados.id}`, { comodo_id: cozinha.id, nome: 'Pratos', quantidade: 1, prioridade: 'logo', estimado_centavos: null, link: null, obs: null, largura_cm: 27, altura_cm: 3, profundidade_cm: 27 });
+conferir('grava medidas em cm', medido.dados?.largura_cm === 27 && medido.dados?.altura_cm === 3 && medido.dados?.foto === null, medido.dados);
+const medidaRuim = await pedir('PUT', `itens/${padrao.dados.id}`, { comodo_id: cozinha.id, nome: 'Pratos', quantidade: 1, prioridade: 'logo', largura_cm: 0 });
+conferir('medida zero (400)', medidaRuim.status === 400, medidaRuim);
+// PNG de 1×1 transparente.
+const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+const subir = (corpo, tipo) => fetch(`${BASE}/api/itens/${padrao.dados.id}/foto`, { method: 'PUT', headers: { 'content-type': tipo }, body: corpo }).then(async (r) => ({ status: r.status, dados: await r.json() }));
+const comFoto = await subir(png, 'image/png');
+conferir('sobe foto e o item ganha versão', comFoto.status === 200 && typeof comFoto.dados.foto === 'string', comFoto);
+const foto = await fetch(`${BASE}/api/fotos/${padrao.dados.id}`);
+const bytes = new Uint8Array(await foto.arrayBuffer());
+conferir('devolve a mesma foto', foto.headers.get('content-type') === 'image/png' && bytes.length === png.length && bytes.every((b, i) => b === png[i]), foto.status);
+conferir('foto pode ficar guardada no aparelho', /immutable/.test(foto.headers.get('cache-control') ?? ''), foto.headers.get('cache-control'));
+const tipoRuim = await subir(png, 'image/gif');
+conferir('recusa GIF (400)', tipoRuim.status === 400, tipoRuim);
+const grande = await subir(new Uint8Array(1_100_000), 'image/png');
+conferir('recusa foto acima de 1 MB (413)', grande.status === 413, grande.status);
+const editadoComFoto = await pedir('POST', `itens/${padrao.dados.id}/comprar`, { pago_centavos: 100 });
+conferir('comprar mantém a foto', typeof editadoComFoto.dados?.foto === 'string', editadoComFoto.dados);
+const semFoto = await pedir('DELETE', `itens/${padrao.dados.id}/foto`);
+conferir('tira a foto', semFoto.dados?.foto === null, semFoto);
+conferir('foto tirada some (404)', (await fetch(`${BASE}/api/fotos/${padrao.dados.id}`)).status === 404);
+
+const lugar = await pedir('PUT', 'layout', { chave: 'peca:sala:sofa', area: 'sala', x: 6.123456, z: 3.2, rot: 1 });
+conferir('grava posição de móvel', lugar.status === 200 && lugar.dados.x === 6.123 && lugar.dados.rot === 1, lugar);
+const deItem = await pedir('PUT', 'layout', { chave: `item:${padrao.dados.id}`, area: 'cozinha', x: 1, z: 1, rot: 0 });
+conferir('grava posição de item solto', deItem.status === 200, deItem);
+const comLayout = await pedir('GET', 'dados');
+conferir('posições vêm junto com a lista', comLayout.dados.layout?.some((l) => l.chave === 'peca:sala:sofa' && l.rot === 1), comLayout.dados.layout);
+const forma = await pedir('PUT', 'layout', { chave: 'qualquer coisa', area: 'sala', x: 1, z: 1, rot: 0 });
+conferir('chave de móvel inválida (400)', forma.status === 400, forma);
+const fora = await pedir('PUT', 'layout', { chave: 'peca:sala:sofa', area: 'sala', x: 99, z: 1, rot: 0 });
+conferir('posição fora do apartamento (400)', fora.status === 400, fora);
+const giro = await pedir('PUT', 'layout', { chave: 'peca:sala:sofa', area: 'sala', x: 6, z: 3, rot: 4 });
+conferir('rotação inválida (400)', giro.status === 400, giro);
+const volta = await pedir('DELETE', `layout/${encodeURIComponent('peca:sala:sofa')}`);
+conferir('volta o móvel para o lugar da planta', volta.status === 200, volta);
+
 // Limpeza
 for (const i of [id, padrao.dados.id]) await pedir('DELETE', `itens/${i}`);
 const fim = await pedir('GET', 'dados');
 conferir('apaga itens', !fim.dados.itens.some((i) => i.id === id), fim.dados.itens.length);
+conferir('apagar o item apaga a posição dele', !fim.dados.layout.some((l) => l.chave === `item:${padrao.dados.id}`), fim.dados.layout);
+conferir('posição do sofá apagada', !fim.dados.layout.some((l) => l.chave === 'peca:sala:sofa'), fim.dados.layout);
 
 console.log(`\n${ok} ok, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

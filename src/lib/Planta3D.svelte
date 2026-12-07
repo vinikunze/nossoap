@@ -3,12 +3,12 @@
   // repassa a lista a cada mudança: marcar um item como comprado deixa o
   // móvel sólido na hora.
   import { onMount } from 'svelte';
-  import { Plus, Minus, RotateCcw, X, Check } from '@lucide/svelte';
+  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2 } from '@lucide/svelte';
   import type { AreaId } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais } from '../../shared/resumo';
   import { estado } from './estado.svelte';
-  import type { InfoArea, ModuloAberto, Planta } from './planta3d';
+  import type { InfoArea, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
   import { nomeDaPrioridade } from '../../shared/tipos';
 
   let { modo }: { modo: 'geral' | AreaId } = $props();
@@ -18,6 +18,13 @@
   let situacao = $state<'carregando' | 'pronta' | 'sem3d'>('carregando');
   // Armário ou gaveta aberto na maquete: a lista do que vai dentro aparece embaixo.
   let moduloAberto = $state<ModuloAberto | null>(null);
+  // Modo arrumar: arrastar e girar os móveis (só dentro de um cômodo).
+  let arrumando = $state(false);
+  let escolhido = $state<MovelEscolhido | null>(null);
+  function alternarArrumar() {
+    arrumando = !arrumando;
+    planta?.arrumar(arrumando);
+  }
   const comprados = $derived(moduloAberto ? moduloAberto.itens.filter((i) => i.comprado).length : 0);
 
   function abrirItem(id: number) {
@@ -32,7 +39,11 @@
   // Toque (celular) ou mouse: a explicação dos gestos muda.
   const toque = matchMedia('(pointer: coarse)').matches;
   const dica = $derived(
-    (toque ? 'Toque' : 'Clique') +
+    arrumando
+      ? escolhido
+        ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
+        : 'Arraste um móvel para mudar de lugar · arraste o chão para girar'
+      : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
       (toque ? ' · arraste de lado para girar' : ' · arraste para girar · Ctrl + rodinha para zoom'),
   );
@@ -72,6 +83,10 @@
           },
           aoEscolherItem: (item) => abrirItem(item.id),
           aoAbrirModulo: (m) => (moduloAberto = m),
+          layout: $state.snapshot(estado.layout),
+          aoMoverMovel: (l) => estado.moverMovel(l),
+          aoVoltarMovel: (chave) => estado.voltarMovel(chave),
+          aoSelecionar: (m) => (escolhido = m),
         });
         situacao = 'pronta';
       })
@@ -86,7 +101,8 @@
   // Mudou a lista: redesenha os móveis.
   $effect(() => {
     const dados = $state.snapshot(infos) as InfoArea[];
-    if (situacao === 'pronta') planta?.atualizar(dados);
+    const layout = $state.snapshot(estado.layout);
+    if (situacao === 'pronta') planta?.atualizar(dados, layout);
   });
 </script>
 
@@ -97,7 +113,24 @@
   {:else if situacao === 'sem3d'}
     <p class="aviso3d">Este aparelho não conseguiu desenhar em 3D. A lista funciona normalmente.</p>
   {/if}
-  {#if situacao === 'pronta'}
+  {#if moduloAberto && !arrumando}
+    <!-- Sair da gaveta: sempre à vista, em cima da maquete. Tocar no chão ou Esc também fecha. -->
+    <button class="sair3d" onclick={() => planta?.fecharModulo()}><X size={16} /> Fechar {moduloAberto.nome.toLowerCase()}</button>
+  {/if}
+  {#if arrumando}
+    <div class="arrumar3d" role="group" aria-label="Arrumar os móveis">
+      {#if escolhido}
+        <strong title={escolhido.nome}>{escolhido.nome}</strong>
+        <button onclick={() => planta?.girarEscolhido()}><RotateCw size={16} /> Girar</button>
+        {#if escolhido.movido}
+          <button onclick={() => planta?.voltarEscolhido()}><Undo2 size={16} /> Lugar original</button>
+        {/if}
+      {:else}
+        <span>Toque num móvel para escolher</span>
+      {/if}
+      <button class="pronto" onclick={alternarArrumar}><Check size={16} /> Pronto</button>
+    </div>
+  {:else if situacao === 'pronta'}
     <div class="legenda" aria-hidden="true">
       <span><i class="solido"></i> comprado</span>
       <span><i class="vazado"></i> falta comprar</span>
@@ -111,6 +144,9 @@
         <button onclick={() => planta?.aproximar(1.25)} aria-label="Afastar a maquete"><Minus size={18} /></button>
         <button onclick={() => planta?.aproximar(0.8)} aria-label="Aproximar a maquete"><Plus size={18} /></button>
         <button onclick={() => planta?.recentrar()} aria-label="Voltar para a vista inicial"><RotateCcw size={17} /></button>
+        {#if modo !== 'geral'}
+          <button class="arrumar" onclick={alternarArrumar} aria-pressed={arrumando}><Move size={17} /> {arrumando ? 'Arrumando' : 'Arrumar'}</button>
+        {/if}
       </div>
     {/if}
     <p class="como">{situacao === 'pronta' ? dica : ''}</p>
@@ -196,6 +232,72 @@
   .legenda .vazado { background: rgb(27 45 85 / 0.16); border: 1.5px solid var(--dourado-barra); }
   .legenda .argila { background: #e6e1d6; border: 1px solid #c9c3b6; }
 
+  /* Botão grande para sair da gaveta, em cima da maquete. */
+  .sair3d {
+    position: absolute;
+    top: var(--esp-3);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% - 2 * var(--esp-3));
+    min-height: 40px;
+    padding: 0 var(--esp-4);
+    border: 0;
+    border-radius: 999px;
+    background: var(--marinho);
+    color: #fff;
+    font-size: var(--fs-200);
+    font-weight: var(--fw-semi);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 6px 18px rgb(20 33 61 / 0.3);
+    animation: descer 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .sair3d :global(svg) { color: var(--dourado-claro); flex: none; }
+  @keyframes descer { from { opacity: 0; transform: translate(-50%, -8px); } }
+
+  /* Faixa do modo arrumar, em cima da maquete. */
+  .arrumar3d {
+    position: absolute;
+    top: var(--esp-2);
+    left: var(--esp-2);
+    right: var(--esp-2);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--esp-2);
+    padding: 6px 6px 6px var(--esp-3);
+    border-radius: 16px;
+    background: rgb(255 255 255 / 0.94);
+    border: 1px solid var(--dourado-barra);
+    box-shadow: 0 6px 18px rgb(20 33 61 / 0.15);
+    font-size: var(--fs-200);
+  }
+  .arrumar3d strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--marinho-forte); }
+  .arrumar3d span { flex: 1; color: var(--texto-3); }
+  .arrumar3d button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 36px;
+    padding: 0 var(--esp-3);
+    border: 1px solid var(--borda);
+    border-radius: 999px;
+    background: var(--superficie);
+    color: var(--marinho);
+    font-size: var(--fs-200);
+    font-weight: var(--fw-semi);
+  }
+  .arrumar3d .pronto { background: var(--marinho); border-color: var(--marinho); color: #fff; }
+  .arrumar3d .pronto :global(svg) { color: var(--dourado-claro); }
+  .botoes3d .arrumar { width: auto; padding: 0 var(--esp-3); gap: 6px; display: inline-flex; font-size: var(--fs-200); font-weight: var(--fw-semi); }
+  .botoes3d .arrumar[aria-pressed='true'] { background: var(--marinho); border-color: var(--marinho); color: #fff; }
+
   /* O que tem dentro do armário ou gaveta aberto. */
   .dentro { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4) var(--esp-4); display: grid; gap: var(--esp-2); }
   .dentro header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--esp-3); }
@@ -222,7 +324,9 @@
     border-top: 1px solid var(--borda);
     background: rgb(255 255 255 / 0.7);
   }
-  .como { font-size: var(--fs-100); color: var(--texto-3); line-height: 1.35; }
+  /* No celular, a explicação desce para a linha de baixo em vez de virar uma coluna estreita. */
+  .barra3d { flex-wrap: wrap; row-gap: 0; }
+  .como { flex: 1 1 200px; font-size: var(--fs-100); color: var(--texto-3); line-height: 1.35; }
   .botoes3d { display: flex; gap: var(--esp-1); flex: none; }
   .botoes3d button {
     display: grid;
