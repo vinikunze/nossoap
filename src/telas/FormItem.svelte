@@ -7,7 +7,7 @@
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
-  import { area, pecaDoItem, espacoDaPeca, NOME_PECA } from '../../shared/planta';
+  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, NOME_PECA } from '../../shared/planta';
   import { orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from '../lib/estado.svelte';
   import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
@@ -38,6 +38,8 @@
   let altura = $state<number | null>(base?.altura_cm ?? null);
   let profundidade = $state<number | null>(base?.profundidade_cm ?? null);
   let presente = $state(!!base?.presente);
+  // Onde guardar na maquete: '' = automático, pelo nome.
+  let guardar = $state(base?.guardar_em ?? '');
 
   // Foto: escolhida aqui, enviada só ao salvar. 'tirar' = apagar a que existe.
   let fotoNova = $state<Blob | null>(null);
@@ -74,7 +76,7 @@
   const espaco = $derived.by(() => {
     const c = comodoId === null ? undefined : estado.comodo(comodoId);
     const a = area(c?.area);
-    const p = a && nome.trim() ? pecaDoItem(a, nome) : undefined;
+    const p = a && nome.trim() && !guardar ? pecaDoItem(a, nome) : undefined;
     if (!p || p.fixa) return null;
     const e = espacoDaPeca(p);
     const larg = Math.round(e.largura * 100), fundo = Math.round(e.fundo * 100);
@@ -82,6 +84,20 @@
     // Cômodo medido com a trena: a planta já está no tamanho de verdade.
     const medido = !!(a && (estado.medidas?.[a.id]?.largura_cm || estado.medidas?.[a.id]?.fundo_cm));
     return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior, medido };
+  });
+
+  // Armários, gavetas e bancadas do cômodo, e para onde o nome mandaria o item.
+  const areaDoItem = $derived(area(comodoId === null ? undefined : estado.comodo(comodoId)?.area));
+  const modulosDaArea = $derived(areaDoItem?.modulos ?? []);
+  const automatico = $derived.by(() => {
+    if (!areaDoItem || !nome.trim()) return '';
+    const p = pecaDoItem(areaDoItem, nome);
+    if (p) return NOME_PECA[p.modelo] ?? 'móvel da planta';
+    return moduloDoItem(areaDoItem, nome)?.nome ?? '';
+  });
+  // Mudou de cômodo: o armário escolhido pode não existir no novo.
+  $effect(() => {
+    if (guardar && !modulosDaArea.some((m) => m.id === guardar)) guardar = '';
   });
 
   const cm = (v: number | null) => (v === null || Number.isNaN(v) ? null : Math.round(v));
@@ -114,6 +130,7 @@
       altura_cm: cm(altura),
       profundidade_cm: cm(profundidade),
       presente: presente ? 1 : 0,
+      guardar_em: guardar || null,
     };
     try {
       let item = base ? await api.editarItem(base.id, dados) : await api.criarItem({ ...dados, chave });
@@ -254,6 +271,16 @@
       dica={totalEstimado !== null ? `Total: ${formatar(totalEstimado)}` : ''} />
   </div>
 
+  {#if modulosDaArea.length}
+    <label class="campo">
+      <span>Onde guardar na maquete</span>
+      <select class="entrada" bind:value={guardar}>
+        <option value="">Automático{automatico ? `: ${automatico}` : ''}</option>
+        {#each modulosDaArea as m (m.id)}<option value={m.id}>{m.nome}</option>{/each}
+      </select>
+    </label>
+  {/if}
+
   <CampoMedidas bind:largura bind:altura bind:profundidade>
     {#if espaco}
       <small class="espaco" class:maior={espaco.maior}>
@@ -345,6 +372,8 @@
       <CampoValor bind:valor={pago} rotulo="Quanto pagaram (total)" />
       {#if itemAtual?.financas_id}
         <p class="lancado"><Check size={16} aria-hidden="true" /> Lançado no Nossas Finanças</p>
+      {:else if !estado.financas}
+        <!-- Ligação com o Nossas Finanças desligada. -->
       {:else if lancarAberto}
         <div class="lancar">
           <CamposFinancas bind:l={lanc} bind:pronto={lancPronto} />

@@ -248,6 +248,7 @@ if (opcoesFin.status === 200) {
     && linha?.forma === 'pix' && linha?.categoria_id === (casa?.id ?? null) && linha?.chave === `nossoap-item-${vigiado.dados.id}`, linha);
 } else {
   conferir('sem o Finanças rodando, avisa (502/503)', opcoesFin.status === 502 || opcoesFin.status === 503, opcoesFin);
+  conferir('o app sabe que a ligação está desligada (eu.financas = false)', (await pedir('GET', 'eu')).dados?.financas === false);
   console.log('  (pulando o resto do Finanças: rode o financas-casal local junto para testar)');
 }
 
@@ -320,6 +321,17 @@ conferir('trocar o link: o antigo para de abrir', lk2.dados.codigo !== cod && (a
 await pedir('DELETE', 'presentes/link');
 conferir('desligar o link', (await pedir('GET', `convite/${lk2.dados.codigo}`)).status === 404);
 for (const i of [presenteA.dados.id, presenteComprado.dados.id, vigiado.dados.id]) await pedir('DELETE', `itens/${i}`);
+
+// ---------- onde guardar na maquete ----------
+const liq = await pedir('POST', 'itens', { chave: chave(), comodo_id: cozinha.id, nome: 'Liquidificador', guardar_em: 'diversos' });
+conferir('cria item com armário escolhido', liq.status === 201 && liq.dados?.guardar_em === 'diversos', liq.dados);
+const liqSem = await pedir('PUT', `itens/${liq.dados.id}`, { ...liq.dados });
+conferir('editar sem mexer mantém a escolha', liqSem.dados?.guardar_em === 'diversos', liqSem.dados);
+const liqAuto = await pedir('PUT', `itens/${liq.dados.id}`, { ...liq.dados, guardar_em: null });
+conferir('volta ao automático', liqAuto.dados?.guardar_em === null, liqAuto.dados);
+const liqRuim = await pedir('PUT', `itens/${liq.dados.id}`, { ...liq.dados, guardar_em: 'armario-que-nao-existe' });
+conferir('recusa armário que não existe (400)', liqRuim.status === 400, liqRuim);
+await pedir('DELETE', `itens/${liq.dados.id}`);
 
 // ---------- medidas reais da planta ----------
 const med = await pedir('PUT', 'medidas', { cozinha: { largura_cm: 250, fundo_cm: null }, sala: { fundo_cm: 440 }, quarto1: null });

@@ -53,6 +53,9 @@ Em **Ajustes → Medidas reais da planta**:
 
 ## 4. Lançar de verdade no Nossas Finanças (5 min)
 
+> **Pulem este passo por enquanto**: a ligação com o Nossas Finanças foi
+> desligada em 07/12/2026. Quando religar, o passo volta a valer.
+
 Escolham uma compra **real** que já fizeram para o apartamento.
 
 - [ ] Na lista, marquem o item como comprado, com **"Lançar também no Nossas
@@ -67,6 +70,14 @@ Escolham uma compra **real** que já fizeram para o apartamento.
       propósito: dinheiro só se mexe no Nossas Finanças). O aviso diz isso.
 
 Se der erro, o texto do aviso importa: mandem o print.
+
+## 4b. Eletros dentro dos armários (2 min)
+
+- [ ] Na cozinha, abram o **Armário de eletros e formas** (embaixo do forno):
+      liquidificador, air fryer e afins da lista aparecem lá, não em cima da
+      bancada.
+- [ ] Abram um item, escolham outro lugar em **"Onde guardar na maquete"** e
+      salvem: ele muda de armário na maquete.
 
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 

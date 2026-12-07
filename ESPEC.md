@@ -208,7 +208,11 @@ redesenhada em metros em `shared/planta.ts`.
   opção mostra quanto muda o total do cômodo ("+R$ 1.000,00 no cômodo") e a
   opção provada diz "Escolhendo “Mesa Tora”, Sala fica R$ 400 acima do
   orçamento" (ou quanto ainda sobra).
-- **Ligado ao Nossas Finanças.** Ao marcar comprado, "Lançar também no Nossas
+- **Ligado ao Nossas Finanças** — **desligado desde 07/12/2026**, a pedido do
+  Vini ("por enquanto"). O código continua; só a porta (`services` no
+  `wrangler.jsonc`) está comentada. Sem ela, `/api/eu` diz `financas: false`
+  e o app esconde "Lançar no Nossas Finanças" (na compra e no item). Para
+  religar, é descomentar a porta e publicar. Ao marcar comprado, "Lançar também no Nossas
   Finanças": quem pagou (Vinícius ou Sophia), Pix/crédito/débito/dinheiro/
   boleto, cartão e parcelas no crédito, categoria (padrão "Casa") e data. O
   app lembra se vocês costumam lançar. Item já comprado tem o botão no
@@ -234,6 +238,19 @@ redesenhada em metros em `shared/planta.ts`.
   - Se o **Access** voltar a ser ligado no Worker, precisa de uma regra de
     exceção (*bypass*) para `/presentes/*` e `/api/convite/*`, senão a
     família cai no login.
+
+## Onde guardar na maquete (pedido do Vini, 07/12/2026)
+
+- **Eletros dentro do armário.** Liquidificador, air fryer, sanduicheira,
+  batedeira, cafeteira, chaleira, panela elétrica e afins não ficam mais em
+  cima da bancada: vão para o armário de baixo da torre do forno, que passou a
+  se chamar **"Armário de eletros e formas"**. Na bancada ficam só coisas de
+  ficar à mão (porta-papel, garrafa térmica, coador, fruteira).
+- **"Onde guardar na maquete"** no formulário do item: "Automático: <onde o
+  nome manda>" ou qualquer armário, gaveta ou bancada do cômodo. A escolha
+  vale mais que o nome (até de uma peça: um micro-ondas pode ir para a
+  bancada). Guardado em `itens.guardar_em` (migração 0007), pelo id do
+  módulo; mudar o item de cômodo volta para o automático.
 
 ## Medidas reais, fita métrica e agradecimentos (pedido do Vini, 07/12/2026)
 

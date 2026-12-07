@@ -35,7 +35,7 @@ const PRIORIDADES: Prioridade[] = ['essencial', 'logo', 'um_dia'];
 
 const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centavos, pago_centavos,
   link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm, opcao_ativa,
-  conferido_em, conferido_erro, financas_id, presente,
+  conferido_em, conferido_erro, financas_id, presente, guardar_em,
   (SELECT atualizado_em FROM fotos f WHERE f.item_id = itens.id) AS foto`;
 
 const CAMPOS_OPCAO = `id, item_id, nome, preco_centavos, link, largura_cm, altura_cm, profundidade_cm, obs, criado_em,
@@ -158,6 +158,14 @@ const agora = () => new Date().toISOString();
 
 // ---------- itens ----------
 
+/** Armário, gaveta ou bancada escolhido para o item (id de um módulo da planta). Vazio = automático. */
+function guardarEm(v: unknown, atual: string | null): string | null {
+  if (v === undefined) return atual;
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string' || !AREAS.some((a) => a.modulos?.some((m) => m.id === v))) throw new Erro(400, 'Lugar para guardar inválido.');
+  return v;
+}
+
 async function lerItem(env: Env, itemId: number) {
   const i = await env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens WHERE id = ?`).bind(itemId).first();
   if (!i) throw new Erro(404, 'Item não encontrado.');
@@ -175,8 +183,8 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
 
   const novo = await env.DB.prepare(
     `INSERT INTO itens (chave, comodo_id, nome, quantidade, prioridade, estimado_centavos, link, obs, criado_por,
-       largura_cm, altura_cm, profundidade_cm, presente)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       largura_cm, altura_cm, profundidade_cm, presente, guardar_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(
     chave,
     await comodoAtivo(env, b.comodo_id),
@@ -191,21 +199,22 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
     zeroOuUm(b.presente, 0),
+    guardarEm(b.guardar_em, null),
   ).first<{ id: number }>();
   return json(await lerItem(env, novo!.id), 201);
 }
 
 async function editarItem(env: Env, req: Request, itemId: number): Promise<Response> {
   const b = await corpo(req);
-  const atual = await env.DB.prepare('SELECT comodo_id, comprado, link, presente FROM itens WHERE id = ?').bind(itemId)
-    .first<{ comodo_id: number; comprado: number; link: string | null; presente: number }>();
+  const atual = await env.DB.prepare('SELECT comodo_id, comprado, link, presente, guardar_em FROM itens WHERE id = ?').bind(itemId)
+    .first<{ comodo_id: number; comprado: number; link: string | null; presente: number; guardar_em: string | null }>();
   if (!atual) throw new Erro(404, 'Item não encontrado.');
   // Item pode continuar num cômodo que foi arquivado depois; só não pode ir para um.
   const comodo = b.comodo_id === atual.comodo_id ? atual.comodo_id : await comodoAtivo(env, b.comodo_id);
   const item = await env.DB.prepare(
     `UPDATE itens SET comodo_id = ?, nome = ?, quantidade = ?, prioridade = ?, estimado_centavos = ?,
        pago_centavos = ?, link = ?, obs = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, presente = ?,
-       atualizado_em = ?
+       guardar_em = ?, atualizado_em = ?
      WHERE id = ? RETURNING id`,
   ).bind(
     comodo,
@@ -221,6 +230,7 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
     zeroOuUm(b.presente, atual.presente),
+    guardarEm(b.guardar_em, atual.guardar_em),
     agora(),
     itemId,
   ).first<{ id: number }>();
@@ -856,7 +866,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
 
   const email = await quemEsta(env, ctx, req);
 
-  if (recurso === 'eu' && m === 'GET') return json({ email, porSenha: !ctx.access });
+  // financas: a porta para o Nossas Finanças está ligada (wrangler.jsonc → services)?
+  if (recurso === 'eu' && m === 'GET') return json({ email, porSenha: !ctx.access, financas: !!env.FINANCAS });
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {

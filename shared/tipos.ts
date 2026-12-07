@@ -52,6 +52,8 @@ export interface Item {
   financas_id: number | null;
   /** 1 = aparece no link da lista de presentes. */
   presente: number;
+  /** Armário, gaveta ou bancada escolhido (id do módulo da planta). null = automático, pelo nome. */
+  guardar_em?: string | null;
   /** Só na tela: a maquete mostra a foto desta outra origem (a da opção provada). */
   foto_url?: string | null;
 }
