@@ -536,6 +536,7 @@ function virarFantasma(g: THREE.Object3D, fantasma: THREE.Material, contorno: TH
   g.traverse((o) => { if (o instanceof THREE.Mesh) meshes.push(o); });
   for (const mesh of meshes) {
     mesh.material = fantasma;
+    mesh.renderOrder = 2; // depois das paredes (ver solido)
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     const linhas = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 25), contorno);
@@ -905,6 +906,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       new THREE.MeshStandardMaterial({ color: f.media.clone().multiplyScalar(0.85), roughness: 0.8, ...extra }),
     ];
     const mesh = new THREE.Mesh(geo, mats);
+    // Meio transparente não marca profundidade: desenhado antes das paredes,
+    // a parede de trás pintava por cima e o produto sumia em certos ângulos.
+    if (!comprado) mesh.renderOrder = 2;
     mesh.castShadow = comprado;
     mesh.receiveShadow = true;
     mesh.userData.descartar = true;
@@ -929,11 +933,27 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
    * a altura `t.h` de quem chamou. Profundidade: a informada, senão `t.d`,
    * senão 60% da largura. `caber` encolhe para caber na prateleira ou gaveta.
    */
-  function produto(item: Item, t: Tamanho, comprado: boolean, caber?: { w: number; h: number; d: number }): THREE.Group {
+  function produto(item: Item, t: Tamanho, comprado: boolean, caber?: { w: number; h: number; d: number }, deitado?: { w: number; d: number; h: number }): THREE.Group {
     const g = new THREE.Group();
     const minha = geracao;
     forma(enderecoFoto(item)!).then((f) => {
       if (parado || minha !== geracao) return;
+      if (deitado) {
+        // Peça baixa (cooktop, tapete): a foto é vista de cima. Cabe na
+        // pegada (w × d) sem distorcer, com a espessura h, e o alto da foto
+        // aponta para o fundo do móvel.
+        let w = deitado.w, comp = w / f.prop;
+        if (comp > deitado.d) {
+          comp = deitado.d;
+          w = comp * f.prop;
+        }
+        const m = solido(f, w, comp, Math.max(0.008, deitado.h), comprado);
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(0, Math.max(0.008, deitado.h) / 2, comp / 2);
+        g.add(m);
+        pedirQuadro();
+        return;
+      }
       let h = t.h ?? (t.w ? t.w / f.prop : caber ? caber.h : 0.4);
       let w = h * f.prop;
       let d = t.d ?? Math.min(w * 0.6, 0.6);
@@ -1017,7 +1037,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
           chao.rotation.y = ROTACAO[lugar.frente ?? 'z+'];
           g.add(chao);
           pegadaNoChao(chao, larg, fundo, s === 'comprado');
-          chao.add(produto(comFoto, { w: tam.w, h: tam.h ?? (tam.w ? undefined : p.h), d: fundo }, s === 'comprado'));
+          // Peça baixa (cooktop, tapete, até 10 cm): a foto deita por cima.
+          const deitado = p.h < 0.1 ? { w: larg, d: fundo, h: Math.min(tam.h ?? p.h, 0.1) } : undefined;
+          chao.add(produto(comFoto, { w: tam.w, h: tam.h ?? (tam.w ? undefined : p.h), d: fundo }, s === 'comprado', undefined, deitado));
         } else {
           g = construirPeca(lugar, mats);
           // Fora da lista: aparece como decoração, para o cômodo não ficar vazio.
