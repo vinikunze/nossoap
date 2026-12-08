@@ -144,6 +144,17 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Escolham a quina e toquem em **Separar a quina**: voltam dois.
 - [ ] Arrastem um armário para cima de outro na mesma parede: ele
       escorrega para o lado em vez de entrar.
+- [ ] Com um armário encostado no vizinho, toquem em **5 cm** na direção
+      dele: ele não anda (aparece um aviso). Mudem a largura para 150 cm:
+      ele fica com a largura do vão, sem entrar no vizinho.
+- [ ] Levem um armário até 4 ou 5 cm antes da quina e outro na outra
+      parede, quase encostado: viram quina mesmo assim, com a altura e o
+      tampo do que já estava lá.
+- [ ] Se o cômodo tiver armário entrando em outro (de antes), aparece o
+      quadro vermelho com **Encaixar tudo**: toquem e confiram que os
+      avisos de espaço somem. **Desfazer** volta como estava.
+- [ ] No **Início**, de longe: dá para ver o apartamento inteiro, com as
+      paredes da frente baixinhas, nada cortado pela metade.
 - [ ] No **Arrumar** da Sala, arrastem o rack até a parede do sofá: ele
       encosta e vira de costas para ela. Arrastem o sofá para cima da
       mesa: ele para do lado, sem entrar.

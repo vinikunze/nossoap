@@ -173,6 +173,25 @@ MCP, registre também em `d1_migrations`.
   coluna) viram intervalos na parede; o armário vai para o vão livre mais
   perto, ou encolhe até 20 cm. A conta é 1D, ao longo da parede, porque o
   armário encostado só anda nela.
+- **Nada invade nada** (`semInvadir`, `blocosDe`, `assentar`): `blocosDe`
+  junta o chão ocupado (pegadas dos armários e peças, menos o rodapé e o
+  que tem menos de 5 cm de altura, mais os eletros de `planta.obstaculos`,
+  menos o que está dentro da coluna). `semInvadir` resolve: na parede, com
+  `vaoLivre` (com `longe`, o quanto pode pular); solto, empurrão mínimo,
+  depois anéis de 5 cm, depois ímã de 8 cm no vizinho (`imas: false` em
+  andar e largura, para o ímã não desfazer o que pediram). `andar`,
+  `editar` (largura/profundidade), `girar`, `duplicar` e `adicionar`
+  passam por ele. `encaixarTudo` arruma o cômodo inteiro (botão "Encaixar
+  tudo" do editor) e forma as quinas; os da obra não se mexem.
+- **Quina padronizada** (`formarQuina`): folga `PERTO_QUINA` de 6 cm; a
+  quina e as sobras pegam `y`, `h`, `tampo` e `rodape` do vizinho parado;
+  braço menor que a profundidade do outro não forma L. Folha com menos de
+  12 cm vira painel fixo em `armarioDeQuina`.
+- **Paredes da frente no Início** (`esconderParedesDaFrente`): cada parede
+  guarda `fora` (o lado de fora do apartamento, achado testando 30 cm para
+  cada lado nas `AREAS` e na `CIRCULACAO`). Na vista geral, parede de fora
+  virada para a câmera desce para 15 cm (`scale.y`), para não tampar a
+  metade de baixo dos cômodos de longe.
 - **Móveis no Arrumar** (`ajeitarMovel`, em `shared/planta.ts`): ímã de
   25 cm, giro para ficar de costas para a parede (só para quem tem costas)
   e saída de sobreposição: primeiro ao longo da parede das costas, depois
