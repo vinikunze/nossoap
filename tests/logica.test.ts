@@ -129,7 +129,7 @@ describe('sugestões', () => {
   });
 });
 
-import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO } from '../shared/planta';
+import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO, areaProvavel } from '../shared/planta';
 
 describe('planta', () => {
   const peca = (a: string, nome: string) => pecaDoItem(area(a)!, nome)?.id;
@@ -534,5 +534,22 @@ describe('onde guardar (escolha de vocês)', () => {
   it('armário de outro cômodo é ignorado (volta ao automático)', () => {
     const d = distribuir(coz(), [item({ id: 1, nome: 'Liquidificador', guardar_em: 'gabinete' })]);
     expect(d.modulos.get('formas')?.map((i) => i.id)).toEqual([1]);
+  });
+});
+
+describe('cômodo provável de um item que veio pelo link', () => {
+  const ids = AREAS.map((a) => a.id);
+  it('pelo nome que a loja dá', () => {
+    expect(areaProvavel(ids, 'Geladeira Frost Free Duplex 415 Litros Inox Brastemp')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Cooktop de inducao 4 bocas dako supreme')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Liquidificador arno power mix')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Sofá retrátil 3 lugares')).toBe('sala');
+    expect(areaProvavel(ids, 'Toalha de banho')).toBe('bwc');
+    expect(areaProvavel(ids, 'Máquina de lavar 12kg')).toBe('servico');
+  });
+  it('não chuta quando não sabe, e só entre os cômodos que vocês têm', () => {
+    expect(areaProvavel(ids, 'Xbox Game Pass')).toBeUndefined();
+    expect(areaProvavel(['sala', 'bwc'], 'Geladeira Brastemp')).toBeUndefined();
+    expect(areaProvavel([null, undefined], 'Geladeira')).toBeUndefined();
   });
 });

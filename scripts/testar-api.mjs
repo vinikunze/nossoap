@@ -181,6 +181,12 @@ const semUrl = await pedir('POST', 'ler-link', { url: 'não é link' });
 conferir('ler-link recusa texto (400)', semUrl.status === 400 && semUrl.dados?.codigo === 'link', semUrl);
 const interno = await pedir('POST', 'ler-link', { url: 'http://localhost:8787/admin' });
 conferir('ler-link recusa endereço interno (400)', interno.status === 400, interno);
+// Loja que não responde (aqui, sem internet; lá, as que bloqueiam): o nome vem do link, com aviso.
+const ml = await pedir('POST', 'ler-link', { url: 'https://www.mercadolivre.com.br/cooktop-de-inducao-4-bocas-dako-supreme/p/MLB19481428' });
+conferir('ler-link: loja fechada devolve o nome do link (200)', ml.status === 200 && ml.dados?.nome === 'Cooktop de inducao 4 bocas dako supreme' && ml.dados?.nome_do_link === true, ml);
+conferir('ler-link: e avisa que é para preencher o resto à mão', typeof ml.dados?.aviso === 'string' && /Mercado Livre/.test(ml.dados.aviso) && ml.dados.preco_centavos === null, ml);
+const lojaVazia = await pedir('POST', 'ler-link', { url: 'https://www.lojinha-que-nao-existe.com.br/p/12345678' });
+conferir('ler-link: sem nada para aproveitar, erro com motivo', lojaVazia.status >= 400 && lojaVazia.dados?.codigo === 'link', lojaVazia);
 const imgInterna = await fetch(`${BASE}/api/link-imagem?url=${encodeURIComponent('http://127.0.0.1/a.png')}`);
 conferir('link-imagem recusa endereço interno (400)', imgInterna.status === 400, imgInterna.status);
 

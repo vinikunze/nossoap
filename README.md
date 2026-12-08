@@ -149,6 +149,12 @@ MCP, registre também em `d1_migrations`.
   ninguém se perder no vazio; "Recentrar" volta ao começo. Com dois dedos na
   maquete, um `touchmove` não passivo impede a página de rolar; um dedo na
   vertical continua rolando a página, como antes.
+- **Ler o link** (`/api/ler-link`, 07/12/2026): página da loja (JSON-LD, og:,
+  texto); se o endereço é `/<nome>/p`, também o catálogo público da VTEX
+  (ficha técnica com as medidas); se a loja bloqueia, o nome sai do próprio
+  link e a resposta traz `aviso`. Até 3 buscas por leitura, dentro das 50 do
+  plano gratuito. Tela anti-robô se reconhece pelo endereço final
+  (`ehTelaDeBloqueio`), senão o "nome" do produto viraria "Mercado Libre".
 - **Preço sem agendamento** (07/12/2026): o plano gratuito dá 5 crons por
   conta, e passar disso derruba a publicação. A abertura do app (`/api/dados`)
   confere 2 links velhos (mais de 20 h) com `ctx.waitUntil`, depois de

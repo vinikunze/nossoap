@@ -7,7 +7,7 @@
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
-  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, NOME_PECA } from '../../shared/planta';
+  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, areaProvavel, NOME_PECA } from '../../shared/planta';
   import { orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from '../lib/estado.svelte';
   import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
@@ -20,18 +20,20 @@
   import CamposFinancas, { lembrarQuem, type Lancamento } from '../lib/CamposFinancas.svelte';
   import FormOpcao from './FormOpcao.svelte';
 
-  let { editar, comodoInicial, fechar }: { editar?: Item; comodoInicial?: number; fechar: () => void } = $props();
+  let { editar, comodoInicial, linkInicial, fechar }: { editar?: Item; comodoInicial?: number; linkInicial?: string; fechar: () => void } = $props();
 
   // Valores iniciais: lidos uma vez ao abrir. A gaveta é recriada a cada item.
   const base = untrack(() => editar);
   const chave = novaChave(); // a mesma em todas as tentativas deste cadastro
   let nome = $state(base?.nome ?? '');
   let comodoId = $state<number | null>(base?.comodo_id ?? untrack(() => comodoInicial) ?? estado.ativos[0]?.id ?? null);
+  // Escolheram o cômodo (ou abriram o item de dentro dele): o link não troca.
+  let comodoEscolhido = !!(base || untrack(() => comodoInicial));
   let quantidade = $state(base?.quantidade ?? 1);
   let prioridade = $state<Prioridade>(base?.prioridade ?? 'logo');
   let estimado = $state<number | null>(base?.estimado_centavos ?? null);
   let pago = $state<number | null>(base?.pago_centavos ?? null);
-  let link = $state(base?.link ?? '');
+  let link = $state(base?.link ?? untrack(() => linkInicial) ?? '');
   let obs = $state(base?.obs ?? '');
   // Tamanho real, em cm: é o tamanho que o produto ganha na maquete.
   let largura = $state<number | null>(base?.largura_cm ?? null);
@@ -46,10 +48,14 @@
   let tirarFoto = $state(false);
   let campoFoto: CampoFoto;
 
-  /** O que a página da loja trouxe: completa o que dá, sem apagar o nome que vocês deram. */
+  /**
+   * O que a página da loja trouxe: completa o que dá, sem apagar o nome que
+   * vocês deram. Item novo pelo link: adivinha o cômodo pelo nome e já entra
+   * na lista de presentes (pedido do Vini em 07/12/2026); dá para desmarcar.
+   */
   async function lido(p: ProdutoDoLink, foto: Blob | null): Promise<string[]> {
     const feito: string[] = [];
-    if (p.nome && !nome.trim()) { nome = p.nome; feito.push('nome'); }
+    if (p.nome && !nome.trim()) { nome = p.nome; feito.push(p.nome_do_link ? 'nome (pelo link, confiram)' : 'nome'); }
     if (p.preco_centavos) { estimado = p.preco_centavos; feito.push('preço'); }
     if (p.largura_cm || p.altura_cm || p.profundidade_cm) {
       largura = p.largura_cm ?? largura;
@@ -61,6 +67,14 @@
     if (foto) {
       await campoFoto.receber(foto);
       feito.push('foto');
+    }
+    if (!base) {
+      if (!comodoEscolhido && nome.trim()) {
+        const id = areaProvavel(estado.ativos.map((c) => c.area), nome);
+        const c = id ? estado.ativos.find((x) => x.area === id) : undefined;
+        if (c && c.id !== comodoId) { comodoId = c.id; feito.push(`cômodo (${c.nome})`); }
+      }
+      if (!presente) { presente = true; feito.push('lista de presentes'); }
     }
     return feito;
   }
@@ -224,6 +238,11 @@
 {/if}
 
 <form onsubmit={salvar} novalidate hidden={!!abertaOpcao}>
+  {#if !base}
+    <CampoLink bind:link aoLer={lido} rotulo="Comece pelo link da loja" focar lerAoAbrir={!!linkInicial}
+      dica="Colem o link: o app preenche nome, preço, foto e medidas e põe na lista de presentes. Ou preencham à mão." />
+  {/if}
+
   <label class="campo">
     <span>Nome</span>
     <input class="entrada" bind:value={nome} maxlength="120" placeholder="Ex.: Jogo de talheres 24 peças" autocomplete="off" />
@@ -235,7 +254,7 @@
     <legend>Cômodo</legend>
     <div class="opcoes">
       {#each opcoes as c (c.id)}
-        <button type="button" class="chip" aria-pressed={comodoId === c.id} onclick={() => (comodoId = c.id)}>
+        <button type="button" class="chip" aria-pressed={comodoId === c.id} onclick={() => { comodoId = c.id; comodoEscolhido = true; }}>
           <Icone nome={c.icone} tamanho={16} /> {c.nome}
         </button>
       {/each}
@@ -293,7 +312,7 @@
     {/if}
   </CampoMedidas>
 
-  <CampoLink bind:link aoLer={lido} />
+  {#if base}<CampoLink bind:link aoLer={lido} />{/if}
 
   {#if itemAtual && itemAtual.link && !itemAtual.comprado && link.trim() === itemAtual.link}
     <PrecoNaLoja tipo="item" id={itemAtual.id} conferidoEm={itemAtual.conferido_em} erroLeitura={itemAtual.conferido_erro}

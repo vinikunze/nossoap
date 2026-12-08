@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { lerProduto, lerPreco, centavosDe, medidasDoTexto, enderecoPublico, textoDaPagina } from '../worker/link';
+import {
+  lerProduto, lerPreco, centavosDe, medidasDoTexto, enderecoPublico, textoDaPagina,
+  nomeDoEndereco, ehTelaDeBloqueio, slugVtex, medidasDaFicha, lerVtex, nomeDaLoja,
+} from '../worker/link';
 
 describe('ler a página do produto', () => {
   it('preço em qualquer formato', () => {
@@ -75,5 +78,82 @@ describe('ler só o preço (o acompanhamento)', () => {
   });
   it('não chuta preço solto no texto', () => {
     expect(lerPreco('<p>De R$ 3.000 por R$ 2.500</p>')).toBeNull();
+  });
+});
+
+// Casos tirados das lojas de verdade em 07/12/2026.
+describe('quando a loja não deixa ler', () => {
+  const u = (s: string) => new URL(s);
+
+  it('o nome vem do próprio link', () => {
+    expect(nomeDoEndereco(u('https://www.mercadolivre.com.br/cooktop-de-inducao-4-bocas-dako-supreme-com-trava-de-seguranca-e-painel-touch-screen/p/MLB19481428?pdp_filters=x')))
+      .toBe('Cooktop de inducao 4 bocas dako supreme com trava de seguranca e painel touch screen');
+    expect(nomeDoEndereco(u('https://produto.mercadolivre.com.br/MLB-3456789012-sofa-retratil-3-lugares-cinza-_JM')))
+      .toBe('Sofa retratil 3 lugares cinza');
+    expect(nomeDoEndereco(u('https://www.magazineluiza.com.br/liquidificador-arno-power-mix-limpa-facil-lq31-550w-2-velocidades/p/011384700/ep/epli/')))
+      .toBe('Liquidificador arno power mix limpa facil lq31 550w 2 velocidades');
+    expect(nomeDoEndereco(u('https://www.amazon.com.br/Air-Fryer-Mondial-Family-AFN-40-BI/dp/B07YQGLM4J')))
+      .toBe('Air Fryer Mondial Family AFN 40 BI');
+    expect(nomeDoEndereco(u('https://www.tokstok.com.br/'))).toBeNull();
+    expect(nomeDoEndereco(u('https://loja.com/p/12345678'))).toBeNull();
+  });
+
+  it('reconhece a tela anti-robô em vez do produto', () => {
+    const ml = u('https://www.mercadolivre.com.br/cooktop/p/MLB19481428');
+    expect(ehTelaDeBloqueio(ml, u('https://www.mercadolivre.com.br/gz/account-verification?go=x'))).toBe(true);
+    expect(ehTelaDeBloqueio(u('https://www.camicado.com.br/p/x'), u('https://validate.perfdrive.com/abc/?ssa=1'))).toBe(true);
+    expect(ehTelaDeBloqueio(ml, u('https://www.mercadolivre.com.br/cooktop/p/MLB19481428'))).toBe(false);
+    expect(ehTelaDeBloqueio(u('https://www.americanas.com.br/busca/x'), u('https://www.americanas.com.br/s?q=x'))).toBe(false);
+    expect(nomeDaLoja(ml)).toBe('O Mercado Livre');
+    expect(nomeDaLoja(u('https://www.lojinha.com.br/x'))).toBe('Essa loja');
+  });
+});
+
+describe('lojas VTEX (Brastemp, Consul, Electrolux…)', () => {
+  it('reconhece o endereço de produto', () => {
+    expect(slugVtex(new URL('https://www.brastemp.com.br/geladeira-brastemp-frost-free-duplex-415-litros-inox-brm51mk/p?idsku=326199549')))
+      .toBe('geladeira-brastemp-frost-free-duplex-415-litros-inox-brm51mk');
+    expect(slugVtex(new URL('https://www.mercadolivre.com.br/cooktop/p/MLB19481428'))).toBeNull();
+  });
+
+  it('medidas da ficha: sem embalagem, nunca a caixa, o nicho nem a faixa de filtro', () => {
+    // Geladeira Brastemp BRM51MK.
+    expect(medidasDaFicha({
+      'Dimensões com Embalagem (LxAxP) (cm)': ['65,2x188,8x74,7'],
+      'Dimensões Internas do Nicho de Embutir (AxLxP)': ['195x80x82'],
+      Altura: ['185 - 186 cm'], Largura: ['55 - 69 cm'], Profundidade: ['71 - 75 cm'],
+      'Altura (cm) [sem Embalagem]': ['185,4'], 'Largura (cm) [Sem Embalagem]': ['62,1'], 'Profundidade (cm) [sem Embalagem]': ['72,1'],
+      'Altura com Embalagem': ['188,8'], 'Largura do Nicho Externo': ['80'],
+    })).toEqual({ largura_cm: 62, altura_cm: 185, profundidade_cm: 72 });
+    // Air fryer Electrolux EAF85.
+    expect(medidasDaFicha({
+      'Altura do produto embalado': ['41,5 cm'], 'Largura do produto embalado': ['36,8 cm'],
+      'Altura do produto': ['40,9 cm'], 'Largura do produto': ['32,2 cm'], 'Profundidade do produto': ['37,6 cm'],
+      'Comprimento do cabo elétrico (m)': ['0.8m'], Altura: ['40-49 cm'],
+    })).toEqual({ largura_cm: 32, altura_cm: 41, profundidade_cm: 38 });
+    // Só o trio, com a ordem escrita na chave.
+    expect(medidasDaFicha({ 'Dimensões sem Embalagem (AxLxP) (cm)': ['185,4x62,1x72,1'] }))
+      .toEqual({ largura_cm: 62, altura_cm: 185, profundidade_cm: 72 });
+    expect(medidasDaFicha({ Cor: ['Inox'] })).toEqual({ largura_cm: null, altura_cm: null, profundidade_cm: null });
+  });
+
+  it('lê a resposta do catálogo e escolhe o SKU do link', () => {
+    const resposta = [{
+      productName: 'Geladeira Frost Free Duplex 415 Litros cor Inox Brastemp - BRM51MK',
+      allSpecifications: ['Largura sem Embalagem', 'Altura sem Embalagem', 'Profundidade sem Embalagem'],
+      'Largura sem Embalagem': ['62,1'], 'Altura sem Embalagem': ['185,4'], 'Profundidade sem Embalagem': ['72,1'],
+      items: [
+        { itemId: '111', images: [{ imageUrl: 'https://x.vteximg.com.br/110v.jpg' }], sellers: [{ commertialOffer: { Price: 2999, AvailableQuantity: 0 } }] },
+        { itemId: '326199549', images: [{ imageUrl: 'https://x.vteximg.com.br/220v.jpg' }], sellers: [{ commertialOffer: { Price: 2937.0, AvailableQuantity: 76 } }] },
+      ],
+    }];
+    const p = lerVtex(resposta, new URL('https://www.brastemp.com.br/geladeira/p?idsku=326199549'));
+    expect(p).toEqual({
+      nome: 'Geladeira Frost Free Duplex 415 Litros cor Inox Brastemp - BRM51MK', preco_centavos: 293700,
+      imagem: 'https://x.vteximg.com.br/220v.jpg', largura_cm: 62, altura_cm: 185, profundidade_cm: 72,
+    });
+    // Sem SKU no link: o primeiro.
+    expect(lerVtex(resposta, new URL('https://www.brastemp.com.br/geladeira/p'))?.imagem).toBe('https://x.vteximg.com.br/110v.jpg');
+    expect(lerVtex([], new URL('https://x.com/a/p'))).toBeNull();
   });
 });

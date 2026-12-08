@@ -79,6 +79,26 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Abram um item, escolham outro lugar em **"Onde guardar na maquete"** e
       salvem: ele muda de armário na maquete.
 
+## 4c. Começar pelo link (5 min)
+
+- [ ] **Novo item** → colem o link de um produto da **Brastemp, Consul ou
+      Electrolux**, sem apertar nada: em 1 ou 2 segundos aparecem nome,
+      preço, foto, medidas, o cômodo certo e "Pode ser presente" marcado.
+- [ ] Colem um link do **Mercado Livre** (ou Magalu, Amazon): aparece o aviso
+      em dourado dizendo que a loja bloqueia, com o nome tirado do link.
+      Preço e medidas, à mão.
+- [ ] No **Android**, com o app instalado na tela inicial: no app ou site da
+      loja, **Compartilhar → nosso ap.** Abre o Novo item já lendo. (Se o
+      nosso ap. não aparecer na lista, desinstalem e instalem de novo: o
+      celular só lê o "Compartilhar" na instalação.)
+- [ ] Anotem as lojas que vocês mais usam e o que veio de cada uma:
+
+| Loja | Nome | Preço | Foto | Medidas |
+|---|---|---|---|---|
+| | | | | |
+| | | | | |
+| | | | | |
+
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 
 Em itens com link de loja, abram o item e toquem em **Conferir agora**.

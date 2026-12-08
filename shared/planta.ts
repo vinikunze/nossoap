@@ -384,6 +384,37 @@ export function pecaDoItem(a: Area, nomeDoItem: string): Peca | undefined {
   return ehTecido(nome) ? undefined : melhor(a.pecas, nome);
 }
 
+/**
+ * O cômodo provável de um item novo, pelo nome que veio da loja: a área cujo
+ * móvel ou armário combina mais cedo no nome. Duas áreas empatadas (uma
+ * "mesa" que cabe na sala e na varanda): não adivinha.
+ */
+export function areaProvavel(ids: (string | null | undefined)[], nomeDoItem: string): string | undefined {
+  const nome = normalizar(nomeDoItem);
+  const tecido = ehTecido(nome);
+  let achou: { id: string; pos: number; tam: number } | undefined;
+  let empate = false;
+  for (const id of new Set(ids)) {
+    const a = area(id);
+    if (!a) continue;
+    const opcoes = [...(tecido ? [] : a.pecas), ...(a.modulos ?? [])];
+    let melhorDaArea: { pos: number; tam: number } | undefined;
+    for (const o of opcoes) {
+      for (const k of o.chaves ?? []) {
+        const pos = posicao(nome, k);
+        if (pos < 0) continue;
+        if (!melhorDaArea || pos < melhorDaArea.pos || (pos === melhorDaArea.pos && k.length > melhorDaArea.tam)) melhorDaArea = { pos, tam: k.length };
+      }
+    }
+    if (!melhorDaArea) continue;
+    if (!achou || melhorDaArea.pos < achou.pos || (melhorDaArea.pos === achou.pos && melhorDaArea.tam > achou.tam)) {
+      achou = { id: a.id, ...melhorDaArea };
+      empate = false;
+    } else if (melhorDaArea.pos === achou.pos && melhorDaArea.tam === achou.tam) empate = true;
+  }
+  return empate ? undefined : achou?.id;
+}
+
 /** Módulo (armário, gaveta, bancada) onde o item é guardado. */
 export function moduloDoItem(a: Area, nomeDoItem: string): Modulo | undefined {
   const mods = a.modulos ?? [];

@@ -30,7 +30,7 @@ class Estado {
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
-    | { tipo: 'novo'; comodo_id?: number }
+    | { tipo: 'novo'; comodo_id?: number; link?: string }
     | { tipo: 'editar'; item: Item }
     | { tipo: 'comprar'; item: Item }
     | null

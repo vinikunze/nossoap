@@ -210,3 +210,144 @@ export function lerPreco(html: string): number | null {
   const p = jsonLd(html).find(ehProduto);
   return (p ? precoDaOferta(p.offers) : null) ?? centavosDe(meta(html, ['product:price:amount', 'og:price:amount', 'price']));
 }
+
+// ---------- quando a página não ajuda ----------
+//
+// Testado com as lojas de verdade em 07/12/2026: Magalu, Casas Bahia,
+// Tok&Stok, Mobly, Leroy Merlin e Amazon recusam leitura vinda de servidor
+// (403/503), o Mercado Livre manda para uma tela de "verificação de conta" e
+// a Camicado para um desafio anti-robô. Não dá para (nem se deve) furar isso.
+// O que dá: o nome do produto quase sempre está no próprio link, e as lojas
+// feitas em VTEX (Brastemp, Consul, Electrolux, Americanas…) têm uma consulta
+// pública de catálogo com a ficha técnica, onde moram as medidas.
+
+const LOJAS: [RegExp, string][] = [
+  [/(^|\.)mercadoli(vre|bre)\.com/, 'O Mercado Livre'],
+  [/(^|\.)magazineluiza\.com|(^|\.)magalu\.com/, 'A Magalu'],
+  [/(^|\.)amazon\.com/, 'A Amazon'],
+  [/(^|\.)casasbahia\.com/, 'A Casas Bahia'],
+  [/(^|\.)pontofrio\.com/, 'O Ponto'],
+  [/(^|\.)extra\.com\.br/, 'O Extra'],
+  [/(^|\.)tokstok\.com/, 'A Tok&Stok'],
+  [/(^|\.)mobly\.com/, 'A Mobly'],
+  [/(^|\.)leroymerlin\.com/, 'A Leroy Merlin'],
+  [/(^|\.)camicado\.com/, 'A Camicado'],
+  [/(^|\.)shopee\.com/, 'A Shopee'],
+];
+
+/** "O Mercado Livre", "A Magalu"… ou "Essa loja". */
+export function nomeDaLoja(url: URL): string {
+  const h = url.hostname.toLowerCase();
+  return LOJAS.find(([re]) => re.test(h))?.[1] ?? 'Essa loja';
+}
+
+/** O endereço final é uma tela de verificação, login ou desafio, não o produto. */
+export function ehTelaDeBloqueio(original: URL, final: URL): boolean {
+  if (/verification|captcha|challenge|validate|blocked|\/login|\/entrar|\/gz\//i.test(final.pathname + final.hostname)) return true;
+  const raiz = (h: string) => h.toLowerCase().split('.').slice(-3).filter((p) => !['www', 'com', 'br'].includes(p)).pop();
+  return raiz(original.hostname) !== raiz(final.hostname);
+}
+
+const PALAVRAS_PEQUENAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'com', 'para', 'em', 'a', 'o', 'p', 'x']);
+
+/**
+ * O nome do produto que vem escrito no link:
+ * mercadolivre.com.br/cooktop-de-inducao-4-bocas-dako/p/MLB19481428 → "Cooktop de inducao 4 bocas dako".
+ * Sem acento (o link não tem), mas melhor que nada.
+ */
+export function nomeDoEndereco(url: URL): string | null {
+  let partes: string[];
+  try {
+    partes = url.pathname.split('/').map((s) => decodeURIComponent(s));
+  } catch {
+    partes = url.pathname.split('/');
+  }
+  const candidatos = partes
+    .map((s) => s
+      .replace(/\.(html?|aspx?|php)$/i, '')
+      .replace(/^MLB-?\d+-?/i, '') // produto.mercadolivre.com.br/MLB-123-nome-_JM
+      .replace(/-_jm$/i, '')
+      .replace(/(-\d{5,}|-[a-z]{0,3}\d{6,}[a-z0-9]*)+$/i, '') // código no fim
+      .replace(/^-+|-+$/g, ''))
+    .filter((s) => s.split('-').filter((p) => /[a-z]/i.test(p)).length >= 3);
+  if (!candidatos.length) return null;
+  const maior = candidatos.reduce((a, b) => (b.length > a.length ? b : a));
+  const palavras = maior.split(/[-_]+/).filter(Boolean);
+  const texto = palavras.map((p, i) => (i > 0 && PALAVRAS_PEQUENAS.has(p.toLowerCase()) ? p.toLowerCase() : p)).join(' ');
+  const nome = texto.charAt(0).toUpperCase() + texto.slice(1);
+  return nome.slice(0, 120) || null;
+}
+
+/** /nome-do-produto/p (o endereço de produto das lojas VTEX) → "nome-do-produto". */
+export function slugVtex(url: URL): string | null {
+  return url.pathname.match(/^\/([^/]+)\/p\/?$/)?.[1] ?? null;
+}
+
+type Ficha = Record<string, unknown>;
+
+/**
+ * Medidas na ficha técnica: "Largura (cm) [Sem Embalagem]": "62,1",
+ * "Altura do produto": "40,9 cm", "Dimensões sem Embalagem (AxLxP) (cm)": "185,4x62,1x72,1".
+ * Ignora embalagem, nicho de embutir, cabo, faixas de filtro ("55 - 69 cm") e
+ * partes do móvel (assento, braço, encosto).
+ */
+export function medidasDaFicha(ficha: Ficha): Pick<Produto, 'largura_cm' | 'altura_cm' | 'profundidade_cm'> {
+  const r = { largura_cm: null as number | null, altura_cm: null as number | null, profundidade_cm: null as number | null };
+  const valor = (v: unknown) => (Array.isArray(v) ? v[0] : v);
+  const fora = /embalad|com embalagem|nicho|cabo|assento|bra[cç]o|encosto|intern|porta|gaveta|tampo|p[eé]s?\b|mín|max|m[aá]x/i;
+  const unidadeDaChave = (k: string) => k.match(/\((cm|mm|m)\)/i)?.[1];
+  const campos: [RegExp, keyof typeof r, number][] = [
+    [/^(largura|comprimento)\b/i, 'largura_cm', 600],
+    [/^altura\b/i, 'altura_cm', 300],
+    [/^profundidade\b/i, 'profundidade_cm', 600],
+  ];
+  for (const [rotulo, campo, max] of campos) {
+    // "sem embalagem" e "do produto" vencem a chave solta ("Largura").
+    const chaves = Object.keys(ficha).filter((k) => rotulo.test(k.trim()) && !fora.test(k))
+      .sort((a, b) => Number(/sem embalagem|do produto/i.test(b)) - Number(/sem embalagem|do produto/i.test(a)));
+    for (const k of chaves) {
+      const v = String(valor(ficha[k]) ?? '').trim();
+      if (/\d\s*-\s*\d/.test(v)) continue; // faixa de filtro
+      const m = v.match(/^(\d+(?:[.,]\d+)?)\s*(cm|mm|m)?\b/i);
+      if (!m) continue;
+      const cm = emCm(m[1], m[2] ?? unidadeDaChave(k) ?? 'cm', max);
+      if (cm) { r[campo] = cm; break; }
+    }
+  }
+  if (r.largura_cm && r.altura_cm && r.profundidade_cm) return r;
+  // O trio numa chave só, com a ordem escrita nela: "(AxLxP)", "(LxAxP)".
+  for (const k of Object.keys(ficha)) {
+    if (!/dimens/i.test(k) || fora.test(k)) continue;
+    const ordem = k.match(/\(([LACP])\s*x\s*([LACP])\s*x\s*([LACP])\)/i)?.slice(1).map((l) => l.toUpperCase());
+    const nums = String(valor(ficha[k]) ?? '').match(/(\d+(?:[.,]\d+)?)\s*(?:cm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(?:cm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(cm|mm|m)?/i);
+    if (!ordem || !nums) continue;
+    const campoDe: Record<string, keyof typeof r> = { L: 'largura_cm', C: 'largura_cm', A: 'altura_cm', P: 'profundidade_cm' };
+    ordem.forEach((l, i) => {
+      const campo = campoDe[l];
+      if (r[campo] === null) r[campo] = emCm(nums[i + 1], nums[4] ?? unidadeDaChave(k) ?? 'cm', campo === 'altura_cm' ? 300 : 600);
+    });
+    break;
+  }
+  return r;
+}
+
+/** A resposta da consulta pública de catálogo da VTEX (/api/catalog_system/pub/products/search/…). */
+export function lerVtex(dados: unknown, url: URL): Produto | null {
+  const p = Array.isArray(dados) ? (dados[0] as Record<string, unknown> | undefined) : undefined;
+  if (!p || typeof p !== 'object') return null;
+  const itens = (Array.isArray(p.items) ? p.items : []) as Record<string, unknown>[];
+  const sku = url.searchParams.get('idsku') ?? url.searchParams.get('skuId') ?? url.searchParams.get('sku');
+  const item = itens.find((i) => String(i.itemId) === sku) ?? itens[0];
+  const ofertas = ((item?.sellers ?? []) as Record<string, unknown>[]).map((s) => s.commertialOffer as Record<string, unknown> | undefined);
+  const oferta = ofertas.find((o) => Number(o?.AvailableQuantity) > 0 && Number(o?.Price) > 0) ?? ofertas.find((o) => Number(o?.Price) > 0);
+  const imagem = ((item?.images ?? []) as Record<string, unknown>[])[0]?.imageUrl;
+  const nomes = Array.isArray(p.allSpecifications) ? (p.allSpecifications as string[]) : [];
+  const ficha: Ficha = Object.fromEntries(nomes.map((k) => [k, p[k]]));
+  const nome = typeof p.productName === 'string' ? p.productName : null;
+  return {
+    nome: nome ? decodificar(nome).replace(/\s+/g, ' ').trim().slice(0, 120) || null : null,
+    preco_centavos: centavosDe(oferta?.Price ?? null),
+    imagem: typeof imagem === 'string' && /^https?:\/\//.test(imagem) ? imagem : null,
+    ...medidasDaFicha(ficha),
+  };
+}

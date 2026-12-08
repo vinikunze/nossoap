@@ -126,6 +126,10 @@ export interface ProdutoDoLink {
   altura_cm: number | null;
   profundidade_cm: number | null;
   link: string;
+  /** A loja bloqueou ou a página não tinha os dados: o que dizer a vocês. */
+  aviso?: string | null;
+  /** O nome saiu do próprio endereço (sem acento): melhor conferir. */
+  nome_do_link?: boolean;
 }
 
 /** Posição de um móvel ou item arrastado na maquete. */

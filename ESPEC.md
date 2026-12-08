@@ -174,10 +174,63 @@ redesenhada em metros em `shared/planta.ts`.
   foto passa pela API (`/api/link-imagem`) para o aparelho poder tirar o
   fundo, como numa foto escolhida. Só completa: o nome que vocês deram não é
   trocado, e o app diz o que achou e o que faltou.
-  - **Nem toda loja deixa.** Lojas grandes (Amazon, Mercado Livre, Magalu e
-    outras) costumam bloquear leitura automática ou montar a página só no
-    navegador; aí o app avisa e o resto é à mão. Não dá para saber de antemão
-    quais funcionam: só testando com o link de verdade.
+  - **Nem toda loja deixa.** Ver "Começar pelo link" abaixo: medido em
+    07/12/2026, a maioria das lojas grandes recusa leitura vinda de servidor.
+
+## Começar pelo link (pedido do Vini, 07/12/2026)
+
+> "Quando eu coloco o link do produto, ele não tá puxando valores, dimensão,
+> nada. Eu queria que subisse o link e ele já puxasse automaticamente, e já
+> colocasse na lista de casamento."
+
+- **Lê sozinho.** Colou (ou digitou) um link novo: meio segundo depois a API
+  lê a página, sem botão. O botão vira "Ler de novo". Abrir um item que já
+  tinha link **não** relê (só um link diferente).
+- **Item novo começa pelo link.** O campo vem no topo do "Novo item", com o
+  cursor nele no computador. Lido o link:
+  - **nome, preço, foto e medidas** entram (o nome só se estiver vazio);
+  - **o cômodo é adivinhado pelo nome** (`areaProvavel` em `shared/planta.ts`:
+    o móvel ou armário que combina mais cedo no nome; geladeira → Cozinha,
+    sofá → Sala, toalha → Banheiro). Empate entre cômodos ou nada combinou:
+    não chuta. Se vocês já tocaram num cômodo, ou abriram o item de dentro
+    dele, o link não troca;
+  - **entra na lista de presentes** ("Pode ser presente" marcado). Dá para
+    desmarcar antes de salvar. Item que já existia não é marcado sozinho.
+- **Compartilhar da loja (Android).** O app instalado aparece no
+  "Compartilhar" do celular (`share_target` no `manifest.webmanifest`). O
+  sistema abre `/?link=…&texto=…`; o app guarda o link (sobrevive ao login),
+  limpa o endereço e abre o Novo item já lendo. **No iPhone não existe**: o
+  Safari não deixa site instalado receber compartilhamento. Lá é copiar e colar.
+- **O que cada loja deixa ler** (testado com as lojas de verdade em
+  07/12/2026, pedindo a página do mesmo jeito que o app pede):
+
+  | Loja | Resultado |
+  |---|---|
+  | Brastemp, Consul, Electrolux (VTEX) | nome, preço, foto e **medidas pela ficha técnica** |
+  | Americanas (VTEX) | nome, preço e foto; medidas quando estão no texto |
+  | Mercado Livre | manda para "verificação de conta": **só o nome, pelo link** |
+  | Magalu, Casas Bahia, Tok&Stok, Mobly, Leroy Merlin | recusam (403): **só o nome, pelo link** |
+  | Amazon | recusa (503): **só o nome, pelo link** |
+  | Camicado | desafio anti-robô: **só o nome, pelo link** |
+
+  O teste foi feito de dentro do ambiente do Claude, não da Cloudflare: as
+  respostas podem mudar um pouco lá (outro endereço de saída). O que vale é
+  o que acontecer no app.
+- **Não furamos bloqueio.** Fingir ser o robô do WhatsApp ou do Google
+  costuma abrir essas páginas, mas é contornar uma proteção da loja; não
+  fazemos. O caminho honesto para o Mercado Livre seria a API oficial deles,
+  que pede uma conta de desenvolvedor (grátis) com chave: fica para se
+  quiserem.
+- **Lojas VTEX** (`/nome-do-produto/p`): além da página, a API consulta o
+  catálogo público da loja (`/api/catalog_system/pub/products/search/<nome>/p`),
+  que traz a ficha técnica. As medidas saem dela (`medidasDaFicha`): vale
+  "sem embalagem" e "do produto"; nunca a caixa, o nicho de embutir, o cabo
+  nem as faixas de filtro ("55 - 69 cm"). O SKU do link (`?idsku=`) escolhe a
+  voltagem certa.
+- **Loja que bloqueia** (403/429, tela de verificação, outro domínio no fim
+  do redirecionamento): o nome vem do próprio link (`nomeDoEndereco`, sem
+  acento, "confiram") e o app diz, em dourado, qual loja não deixa e o que
+  preencher à mão. Nada para aproveitar: erro, como antes.
 
 ## Preço, orçamento, Nossas Finanças e presentes (pedido do Vini, 07/12/2026)
 

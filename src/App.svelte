@@ -32,12 +32,33 @@
   // Sem sessão (ou ela venceu): mostra a tela de login no lugar do app.
   let precisaEntrar = $state(false);
 
+  // "Compartilhar" da loja no celular (Android, com o app instalado): o
+  // sistema abre /?link=…&texto=…. Guarda o link (sobrevive ao login) e
+  // abre um item novo com ele, que se lê sozinho.
+  const CHAVE_COMPARTILHADO = 'nossoap-link-compartilhado';
+  function guardarCompartilhado() {
+    const q = new URLSearchParams(location.search);
+    const achado = [q.get('link'), q.get('texto'), q.get('titulo')]
+      .map((t) => t?.match(/https?:\/\/\S+/)?.[0])
+      .find(Boolean);
+    if (!q.has('link') && !q.has('texto') && !q.has('titulo')) return;
+    if (achado) sessionStorage.setItem(CHAVE_COMPARTILHADO, achado);
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+  function abrirCompartilhado() {
+    const link = sessionStorage.getItem(CHAVE_COMPARTILHADO);
+    if (!link) return;
+    sessionStorage.removeItem(CHAVE_COMPARTILHADO);
+    estado.gaveta = { tipo: 'novo', link };
+  }
+
   function carregar() {
     erroInicial = '';
     estado.carregar()
       .then(() => {
         pronto = true;
         precisaEntrar = false;
+        abrirCompartilhado();
       })
       .catch((e) => {
         if (e instanceof ErroApi && e.status === 401 && precisaEntrar) return;
@@ -71,6 +92,7 @@
     window.addEventListener('hashchange', aoMudar);
     window.addEventListener(PRECISA_ENTRAR, aoPrecisarEntrar);
     document.addEventListener('visibilitychange', aoVoltar);
+    guardarCompartilhado();
     carregar();
     return () => {
       window.removeEventListener('hashchange', aoMudar);
@@ -183,7 +205,7 @@
   {@const g = estado.gaveta}
   <Gaveta titulo={g.tipo === 'novo' ? 'Novo item' : g.tipo === 'comprar' ? 'Comprado!' : 'Item'} {fechar}>
     {#if g.tipo === 'novo'}
-      <FormItem comodoInicial={g.comodo_id} {fechar} />
+      <FormItem comodoInicial={g.comodo_id} linkInicial={g.link} {fechar} />
     {:else if g.tipo === 'editar'}
       {#key g.item.id}<FormItem editar={g.item} {fechar} />{/key}
     {:else}
