@@ -83,7 +83,7 @@
       : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
-        : `Arraste um móvel para mudar de lugar · arraste o chão para ${arrastarChao}`
+        : `Arraste um móvel: perto da parede ele encosta e vira de costas para ela · arraste o chão para ${arrastarChao}`
       : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
       (toque

@@ -727,6 +727,117 @@ export function conflitos(a: Area, caixas: Caixa[]): Conflito[] {
   return res;
 }
 
+// ---------- móveis que se ajeitam ao arrastar (pedido do Vini em 08/12/2026) ----------
+//
+// "Conforme a gente for colocando, eles vão ajustando automaticamente." No
+// Arrumar, o móvel arrastado perto de uma parede encosta nela; o que tem
+// costas (sofá, cama, geladeira, rack, cômoda) também vira de costas para a
+// parede. E não entra em outro móvel: escorrega para o lado livre mais
+// perto. Tapete passa por baixo de tudo; cadeira e mesa podem se juntar.
+
+/** Viram de costas para a parede quando encostam nela. */
+const ENCOSTA = new Set<Modelo>(['geladeira', 'lavadora', 'sofa', 'rack', 'cama_solteiro', 'cama_casal', 'escrivaninha', 'criados', 'comoda']);
+/** Não procuram parede (vão no meio, ou junto de outro móvel). */
+const SOLTOS = new Set<Modelo>(['tapete', 'cadeiras', 'cadeira', 'mesa_centro', 'mesa']);
+/** Até onde a parede puxa o móvel. */
+export const IMA_MOVEL = 0.25;
+
+export interface MovelArrastado {
+  chave: string;
+  /** Sem modelo: item com foto que fica de pé no chão (tem frente, como um eletro). */
+  modelo?: Modelo;
+  /** A frente sem giro (a da planta); sem frente, não vira. */
+  frente?: Frente;
+  rot: number;
+  /** Medidas no giro atual. */
+  w: number;
+  d: number;
+}
+
+export function ajeitarMovel(a: Area, caixas: Caixa[], m: MovelArrastado, x: number, z: number): { x: number; z: number; rot: number; w: number; d: number } {
+  const x0 = a.ret.x + PAREDE / 2, x1 = a.ret.x + a.ret.w - PAREDE / 2;
+  const z0 = a.ret.z + PAREDE / 2, z1 = a.ret.z + a.ret.d - PAREDE / 2;
+  // Medidas sem giro: girar um quarto troca largura e fundo.
+  const bw = m.rot % 2 ? m.d : m.w, bd = m.rot % 2 ? m.w : m.d;
+  const medidas = (r: number): [number, number] => (r % 2 ? [bd, bw] : [bw, bd]);
+  let rot = m.rot;
+  let [w, d] = medidas(rot);
+  const prender = () => {
+    x = x1 - x0 <= w ? (x0 + x1) / 2 : Math.min(x1 - w / 2, Math.max(x0 + w / 2, x));
+    z = z1 - z0 <= d ? (z0 + z1) / 2 : Math.min(z1 - d / 2, Math.max(z0 + d / 2, z));
+  };
+  if (m.modelo === 'tapete') {
+    prender();
+    return { x, z, rot, w, d };
+  }
+
+  // Parede: a mais perto, se está a menos de IMA_MOVEL.
+  // A parede das costas: o móvel escorrega ao longo dela.
+  let parede: 'x' | 'z' | null = null;
+  if (!m.modelo || !SOLTOS.has(m.modelo)) {
+    const vaos: { f: Frente; vao: number }[] = [
+      { f: 'x+', vao: x - w / 2 - x0 }, { f: 'x-', vao: x1 - (x + w / 2) },
+      { f: 'z+', vao: z - d / 2 - z0 }, { f: 'z-', vao: z1 - (z + d / 2) },
+    ];
+    const perto = vaos.filter((v) => v.vao < IMA_MOVEL).sort((p, q) => p.vao - q.vao);
+    const vira = m.frente && (!m.modelo || ENCOSTA.has(m.modelo));
+    if (perto.length && vira) {
+      const quer = perto[0].f;
+      rot = (GIRO.indexOf(quer) - GIRO.indexOf(m.frente!) + 4) % 4;
+      [w, d] = medidas(rot);
+    }
+    const encostar = (f: Frente) => {
+      if (f === 'x+') x = x0 + w / 2;
+      else if (f === 'x-') x = x1 - w / 2;
+      else if (f === 'z+') z = z0 + d / 2;
+      else z = z1 - d / 2;
+    };
+    if (perto.length) {
+      encostar(perto[0].f);
+      parede = perto[0].f[0] as 'x' | 'z';
+    }
+    // Na quina, encosta também na outra parede (sem virar de novo).
+    const outra = perto.find((v) => v.f[0] !== perto[0]?.f[0]);
+    if (outra) {
+      const vao = outra.f === 'x+' ? x - w / 2 - x0 : outra.f === 'x-' ? x1 - (x + w / 2) : outra.f === 'z+' ? z - d / 2 - z0 : z1 - (z + d / 2);
+      if (vao < IMA_MOVEL) encostar(outra.f);
+    }
+  }
+  prender();
+
+  // Não entra em outro móvel.
+  const outros = caixas.filter((c) => c.id !== m.chave && c.y < 0.3 && c.h >= 0.1 && c.modelo !== 'tapete'
+    && !JUNTOS.some(([p, q]) => (m.modelo === p && c.modelo === q) || (m.modelo === q && c.modelo === p)));
+  const livre = (cx: number, cz: number) => {
+    const r = { x: cx - w / 2, z: cz - d / 2, w, d };
+    return cx - w / 2 >= x0 - 0.001 && cx + w / 2 <= x1 + 0.001 && cz - d / 2 >= z0 - 0.001 && cz + d / 2 <= z1 + 0.001
+      && !outros.some((o) => cruza(r, o.ret));
+  };
+  if (livre(x, z) || !outros.length) return { x, z, rot, w, d };
+  // Primeiro, ao longo da parede em que encostou; depois, em volta.
+  const passo = 0.05;
+  for (let k = 1; k <= 60; k++) {
+    for (const s of [1, -1]) {
+      if (!parede) break;
+      const dx = parede === 'z' ? s * k * passo : 0, dz = parede === 'x' ? s * k * passo : 0;
+      if (livre(x + dx, z + dz)) return { x: x + dx, z: z + dz, rot, w, d };
+    }
+  }
+  let melhor: [number, number] | null = null, dist = Infinity;
+  for (let k = 1; k <= 30 && !melhor; k++) {
+    for (let i = -k; i <= k; i++) {
+      for (const [dx, dz] of [[i, -k], [i, k], [-k, i], [k, i]]) {
+        const cx = x + dx * passo, cz = z + dz * passo, dd = Math.hypot(dx, dz);
+        if (dd < dist && livre(cx, cz)) {
+          melhor = [cx, cz];
+          dist = dd;
+        }
+      }
+    }
+  }
+  return melhor ? { x: melhor[0], z: melhor[1], rot, w, d } : { x, z, rot, w, d };
+}
+
 // ---------- onde cada coisa da lista fica no chão ----------
 // Usado pela maquete (para desenhar) e pelo "não cabe" (para conferir): os
 // dois precisam ver o mesmo lugar, senão o aviso aponta um móvel fantasma.

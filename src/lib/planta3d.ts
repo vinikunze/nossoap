@@ -20,8 +20,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, miniaturaDo,
-  prenderNaArea, meio, montar, caixasDe, conflitos, planejar, NOME_PECA, vaiNoChao,
-  type Conflito, type Montagem, type Planejado, type Ajuste,
+  prenderNaArea, meio, montar, caixasDe, ajeitarMovel, conflitos, planejar, NOME_PECA, vaiNoChao,
+  type Conflito, type Caixa, type Montagem, type Planejado, type Ajuste,
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
@@ -1123,7 +1123,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
         }
         g.userData.caixa = chave;
         if (movel) {
-          Object.assign(g.userData, { chave, rot: layout[chave]?.rot ?? 0, pegada, nomeMovel: g.userData.nome ?? NOME_PECA[p.modelo] ?? 'Móvel' });
+          Object.assign(g.userData, { chave, rot: layout[chave]?.rot ?? 0, pegada, modelo: p.modelo, frenteBase: p.frente, nomeMovel: g.userData.nome ?? NOME_PECA[p.modelo] ?? 'Móvel' });
           moveis.push(g);
         }
         if (DE_PAREDE.has(p.modelo)) deParede.push({ g, frente: lugar.frente ?? 'z+', centro: new THREE.Vector2(...meio(lugar.ret)) });
@@ -1160,7 +1160,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     g.add(chao);
     pegadaNoChao(chao, largura, fundo, !!item.comprado);
     chao.add(produto(item, tamanhoDo(item), !!item.comprado));
-    g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada: { w: ret.w, d: ret.d }, nomeMovel: item.nome, caixa: chave };
+    g.userData = { itens: [item], area: a.id, nome: item.nome, comprado: !!item.comprado, chave, rot, pegada: { w: ret.w, d: ret.d }, frenteBase: 'z+', nomeMovel: item.nome, caixa: chave };
     lista.add(g);
     tocaveis.push(g);
     moveis.push(g);
@@ -2005,7 +2005,10 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   let arrumando = false;
   let escolhido: string | null = null;
   let marcas: THREE.Group | null = null;
-  let arrasto: { g: THREE.Object3D; area: Area; dx: number; dz: number; id: number; x0: number; y0: number; moveu: boolean } | null = null;
+  let arrasto: {
+    g: THREE.Object3D; area: Area; dx: number; dz: number; id: number; x0: number; y0: number; moveu: boolean;
+    caixas: Caixa[]; rot0: number; giro0: number; pegada0: { w: number; d: number };
+  } | null = null;
   const chaoPlano = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const noChao = new THREE.Vector3();
   const linhaEscolhido = new THREE.LineBasicMaterial({ color: COR.dourado });
@@ -2082,7 +2085,13 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     e.preventDefault();
     tela.setPointerCapture(e.pointerId);
     const area = AREAS.find((a) => a.id === g.userData.area)!;
-    arrasto = { g, area, dx: g.position.x - p.x, dz: g.position.z - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false };
+    // O que já está no cômodo (planejados, peças, outros móveis), para não entrar neles.
+    const mont = montagens.get(area.id);
+    const caixas = mont ? caixasDe(planejados.get(area.id)?.area ?? area, mont) : [];
+    arrasto = {
+      g, area, dx: g.position.x - p.x, dz: g.position.z - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false,
+      caixas, rot0: g.userData.rot ?? 0, giro0: g.rotation.y, pegada0: { ...g.userData.pegada },
+    };
     if (escolhido !== g.userData.chave) escolher(g.userData.chave);
     tela.style.cursor = 'grabbing';
   }
@@ -2093,12 +2102,23 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     arrasto.moveu = true;
     const p = pontoNoChao(e);
     if (!p) return;
-    const { w, d } = arrasto.g.userData.pegada as { w: number; d: number };
-    const [x, z] = prenderNaArea(arrasto.area, p.x + arrasto.dx, p.z + arrasto.dz, w, d);
-    arrasto.g.position.x = x;
-    arrasto.g.position.z = z;
-    for (const m of marcas?.children ?? []) {
-      if (m.userData.chave === escolhido) m.position.set(x, m.position.y, z);
+    // Encosta na parede (virando de costas para ela) e não entra em outro móvel.
+    const g = arrasto.g;
+    const r = ajeitarMovel(arrasto.area, arrasto.caixas, {
+      chave: g.userData.chave, modelo: g.userData.modelo, frente: g.userData.frenteBase,
+      rot: arrasto.rot0, w: arrasto.pegada0.w, d: arrasto.pegada0.d,
+    }, p.x + arrasto.dx, p.z + arrasto.dz);
+    g.position.x = r.x;
+    g.position.z = r.z;
+    const girou = r.rot !== g.userData.rot;
+    g.userData.rot = r.rot;
+    g.userData.pegada = { w: r.w, d: r.d };
+    g.rotation.y = arrasto.giro0 + ((r.rot - arrasto.rot0) * Math.PI) / 2;
+    if (girou) desenharMarcas();
+    else {
+      for (const m of marcas?.children ?? []) {
+        if (m.userData.chave === escolhido) m.position.set(r.x, m.position.y, r.z);
+      }
     }
     conferir();
   }
