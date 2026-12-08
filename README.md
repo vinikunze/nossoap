@@ -93,7 +93,8 @@ MCP, registre também em `d1_migrations`.
   redireciona para o login e um cache offline no meio disso dá tela em branco.
 - **A maquete não briga com a página.** No celular, deslizar para cima ou para
   baixo em cima dela rola a página (`touch-action: pan-y`); arrastar para os
-  lados gira; dois dedos dão zoom. No computador, a rodinha rola a página e o
+  lados gira; dois dedos dão zoom. Com zoom, os gestos mudam (ver "Com zoom,
+  um dedo anda"). No computador, a rodinha rola a página e o
   zoom é Ctrl + rodinha (ou a pinça do trackpad) ou os botões − e +. O botão ↺
   volta à vista inicial.
 - **O canvas do 3D tem `width/height: 100%`.** O desenho é feito em 2× nas
@@ -145,10 +146,30 @@ MCP, registre também em `d1_migrations`.
 - **Câmera da maquete** (07/12/2026, pedido do Vini): o zoom vai na direção
   do dedo ou do mouse (`zoomToCursor`), não sempre no centro, e dá para
   passear com dois dedos (no mouse, botão direito ou Shift + arrastar), no
-  plano do chão. O passeio tem limite (`cursor` + `maxTargetRadius`) para
-  ninguém se perder no vazio; "Recentrar" volta ao começo. Com dois dedos na
-  maquete, um `touchmove` não passivo impede a página de rolar; um dedo na
-  vertical continua rolando a página, como antes.
+  plano do chão. O passeio tem limite para ninguém se perder no vazio;
+  "Recentrar" volta ao começo. Com dois dedos na maquete, um `touchmove` não
+  passivo impede a página de rolar; um dedo na vertical continua rolando a
+  página, como antes.
+- **Com zoom, um dedo anda** (08/12/2026, Vini: "depois que eu dou zoom, não
+  consigo mexer pros lados, como se ele centralizasse"). O dedo de lado
+  girava em volta do centro da câmera, e isso parecia voltar ao meio. Agora,
+  mais perto que 80% da distância inicial, `ajustarToque` troca os gestos:
+  um dedo anda (`TOUCH.PAN`), dois dedos giram e dão zoom (`DOLLY_ROTATE`), e
+  a maquete toma o toque inteiro (`touch-action: none`). Afastando, volta ao
+  de antes. A dica embaixo da maquete muda junto.
+- **Limite do passeio é um retângulo** (`prenderCentro`), o do cômodo com
+  30 cm de folga (ou o apartamento). Era o círculo dos controles
+  (`maxTargetRadius`), que deixava pouco caminho perto da borda depois do
+  zoom. Passou da borda: câmera e centro andam juntos só o que passou.
+- **No celular, o nome do cômodo não pega o toque** (`pointer-events: none`
+  com `pointer: coarse`): um dedo da pinça que caía num nome não chegava na
+  maquete, e a pinça virava giro. Tocar no cômodo continua entrando nele,
+  pelo chão. No computador o nome segue clicável.
+- **Servidor de desenvolvimento**: o estilo do `Planta3D.svelte` chega cru
+  (sem o escopo do Svelte) no `npm run dev`, então as regras com `:global`
+  dele somem lá. O build está certo. Para testar a maquete no navegador,
+  injete o CSS de `dist/client/assets/` (as classes batem). No dev, a
+  câmera fica em `elemento.__camera` para os testes; não vai para o build.
 - **Ler o link** (`/api/ler-link`, 07/12/2026): página da loja (JSON-LD, og:,
   texto); se o endereço é `/<nome>/p`, também o catálogo público da VTEX
   (ficha técnica com as medidas); se a loja bloqueia, o nome sai do próprio

@@ -50,17 +50,21 @@
   }
   // Toque (celular) ou mouse: a explicação dos gestos muda.
   const toque = matchMedia('(pointer: coarse)').matches;
+  // Com zoom, um dedo anda e dois giram (ver ajustarToque em planta3d.ts).
+  let perto = $state(false);
   const dica = $derived(
     medindo
-      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para girar`
+      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para ${toque && perto ? 'andar' : 'girar'}`
       : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
-        : 'Arraste um móvel para mudar de lugar · arraste o chão para girar'
+        : `Arraste um móvel para mudar de lugar · arraste o chão para ${toque && perto ? 'andar' : 'girar'}`
       : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
       (toque
-        ? ' · arraste de lado para girar · dois dedos aproximam e passeiam'
+        ? perto
+          ? ' · um dedo anda · dois dedos giram e afastam'
+          : ' · arraste de lado para girar · dois dedos aproximam e passeiam'
         : ' · arraste para girar · Ctrl + rodinha aproxima onde está o mouse · botão direito passeia'),
   );
 
@@ -130,6 +134,7 @@
           aoSelecionar: (m) => (escolhido = m),
           aoAvisos: (a) => (avisos = a),
           aoMedir: (m) => (medicao = m),
+          aoAproximar: (v) => (perto = v),
         });
         situacao = 'pronta';
       })
@@ -519,6 +524,12 @@
   .palco :global(.rotulo3d strong) { overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-semi); }
   .palco :global(.rotulo3d span) { color: var(--dourado-claro); font-weight: var(--fw-bold); }
   .palco :global(.rotulo3d:hover:not(:disabled)) { background: var(--marinho-forte); }
+  /* No toque, o nome do cômodo deixa o dedo passar para a maquete: um dedo da
+     pinça que caía nele não chegava, e o zoom virava giro (08/12/2026). Tocar
+     no cômodo continua entrando nele, pelo toque no chão. */
+  @media (pointer: coarse) {
+    .palco :global(.rotulo3d) { pointer-events: none; }
+  }
   .palco :global(.rotulo3d.entrada3d) { background: var(--dourado-claro); color: var(--marinho-forte); font-weight: var(--fw-bold); pointer-events: none; }
     .palco :global(.rotulo3d:disabled) { background: rgb(255 255 255 / 0.9); color: var(--texto-3); box-shadow: none; cursor: default; }
   .palco :global(.dica3d) {
