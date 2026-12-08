@@ -5,11 +5,11 @@
   // shared/projeto.ts; aqui só a tela. Cada mexida grava na hora e dá para
   // desfazer.
   import { tick } from 'svelte';
-  import { ArrowLeft, ArrowRight, Copy, RotateCw, Trash2, Undo2, X, Plus } from '@lucide/svelte';
+  import { ArrowLeft, ArrowRight, Copy, RotateCw, Trash2, Undo2, X, Plus, LogOut, RotateCcw } from '@lucide/svelte';
   import { area, type Area, type AreaId, type Frente, type Ret, type TipoModulo } from '../../shared/planta';
   import {
-    comecarProjeto, editar, apagar, girar, duplicar, adicionar, porNoLugar, medidasDe, prenderDentro, pilha,
-    MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
+    comecarProjeto, editar, apagar, girar, duplicar, adicionar, porNoLugar, medidasDe, andar as andarColuna,
+    ehPeca, pecasTiradas, porDeVolta, MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
   } from '../../shared/projeto';
   import { estado } from './estado.svelte';
   import type { ModuloEscolhido, Planta } from './planta3d';
@@ -53,7 +53,7 @@
 
   /** A maquete soltou a coluna arrastada num lugar novo. */
   export function mover(ids: string[], frente: Frente, ret: Ret) {
-    mudar((_, p) => porNoLugar(p, ids, frente, ret), ids.includes(id) ? id : ids[0]);
+    mudar((a, p) => porNoLugar(a, p, ids, frente, ret), ids.includes(id) ? id : ids[0]);
   }
 
   function voltarAoOriginal() {
@@ -96,16 +96,11 @@
   }
 
   /** Anda 5 cm para a direita (+1) ou esquerda (−1) de quem olha o armário de frente. */
-  function andar(sentido: 1 | -1) {
-    mudar((a, p) => {
-      const x = p.modulos.find((o) => o.id === id);
-      if (!x) return p;
-      const dir: Record<string, [number, number]> = { 'z+': [1, 0], 'z-': [-1, 0], 'x+': [0, -1], 'x-': [0, 1] };
-      const [dx, dz] = dir[x.frente];
-      const r = { ...x.ret, x: x.ret.x + dx * 0.05 * sentido, z: x.ret.z + dz * 0.05 * sentido };
-      return porNoLugar(p, pilha(p.modulos, id), x.frente, prenderDentro(a, r));
-    }, id);
-  }
+  const andar = (sentido: 1 | -1) => mudar((a, p) => andarColuna(a, p, id, sentido), id);
+
+  // Peça da obra (tampo, torre, rodapé, cuba): sem tipo, porta nem nome; sai em vez de apagar.
+  const fixa = $derived(!!m && ehPeca(m.id));
+  const tiradas = $derived(pecasTiradas(area(modo)!, estado.projeto[modo]));
 
   function novo(modelo: ModeloNovo) {
     let novoId = '';
@@ -143,12 +138,16 @@
       <button class="fechar" onclick={() => planta?.escolherModulo(null)} aria-label="Soltar {m.nome}"><X size={18} /></button>
     </header>
 
-    <label class="campo nome">
-      <span>Nome</span>
-      <input bind:value={campos.nome} onchange={nomear} maxlength="60" />
-    </label>
+    {#if fixa}
+      <p class="nota">Peça que veio no projeto do apartamento. Dá para mudar medida e lugar, ou tirar.</p>
+    {:else}
+      <label class="campo nome">
+        <span>Nome</span>
+        <input bind:value={campos.nome} onchange={nomear} maxlength="60" />
+      </label>
+    {/if}
 
-    {#if m.tipo !== 'superficie'}
+    {#if m.tipo !== 'superficie' && !fixa}
       <div class="segmento" role="group" aria-label="Tipo">
         {#each TIPOS as t (t.id)}
           <button aria-pressed={m.tipo === t.id} onclick={() => m.tipo !== t.id && mexer({ tipo: t.id })}>{t.nome}</button>
@@ -163,12 +162,12 @@
         <label class="campo"><span>Altura</span><input type="number" inputmode="numeric" bind:value={campos.altura} onchange={() => numero('altura')} /><i>cm</i></label>
       {/if}
       <label class="campo"><span>{m.tipo === 'superficie' ? 'Altura do tampo' : 'Do chão até a base'}</span><input type="number" inputmode="numeric" bind:value={campos.chao} onchange={() => numero('chao')} /><i>cm</i></label>
-      {#if m.tipo === 'porta' || m.tipo === 'aberto'}
+      {#if !fixa && (m.tipo === 'porta' || m.tipo === 'aberto')}
         <label class="campo"><span>Prateleiras</span><input type="number" inputmode="numeric" bind:value={campos.prateleiras} onchange={() => numero('prateleiras')} /></label>
       {/if}
     </div>
 
-    <div class="opcoes">
+    <div class="opcoes" hidden={fixa}>
       {#if m.tipo === 'porta'}
         <div class="segmento pequeno" role="group" aria-label="Lado da dobradiça">
           <button aria-pressed={m.dobradica !== 'dir'} onclick={() => m.dobradica === 'dir' && mexer({ dobradica: 'esq' })}>Abre pela esquerda</button>
@@ -184,13 +183,25 @@
       <button onclick={() => andar(-1)} aria-label="Andar 5 cm para a esquerda"><ArrowLeft size={16} /> 5 cm</button>
       <button onclick={() => andar(1)} aria-label="Andar 5 cm para a direita">5 cm <ArrowRight size={16} /></button>
       <button onclick={() => mudar((a, p) => girar(a, p, id), id)}><RotateCw size={16} /> Girar</button>
-      <button onclick={copiar}><Copy size={16} /> Duplicar</button>
-      <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><Trash2 size={16} /> Apagar</button>
+      {#if fixa}
+        <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><LogOut size={16} /> Tirar</button>
+      {:else}
+        <button onclick={copiar}><Copy size={16} /> Duplicar</button>
+        <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><Trash2 size={16} /> Apagar</button>
+      {/if}
     </div>
-    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho.</small>
+    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho. O que está dentro (forno na torre, cooktop no tampo) vai junto.</small>
   {:else}
     <h3>Planejados {nomeComodo.startsWith('cozinha') ? 'da' : 'de'} {nomeComodo}</h3>
-    <p>Toquem num armário da maquete para mudar medida, tipo ou lugar. Para um armário novo:</p>
+    <p>Toquem num armário ou numa peça da maquete (tampo, torre do forno, rodapé, cuba) para mudar medida ou lugar. Para um armário novo:</p>
+    {#if tiradas.length}
+      <div class="tiradas">
+        {#each tiradas as t (t.id)}
+          <span>{t.nome} <em>tirado</em></span>
+          <button onclick={() => mudar((_, p) => porDeVolta(p, t.id), 'peca:' + t.id)}><RotateCcw size={14} /> Pôr de volta</button>
+        {/each}
+      </div>
+    {/if}
     <div class="novos">
       {#each MODELOS_NOVOS as n (n.id)}
         <button onclick={() => novo(n.id)}><Plus size={16} /><span><b>{n.nome}</b><small>{n.descricao}</small></span></button>
@@ -211,6 +222,11 @@
 </section>
 
 <style>
+  .nota { color: var(--texto-3); font-size: var(--fs-200); }
+  .tiradas { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--esp-2) var(--esp-3); font-size: var(--fs-200); }
+  .tiradas em { color: var(--texto-3); font-style: normal; }
+  .tiradas button { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 var(--esp-3); border-radius: 999px; border: 1px solid var(--borda); background: var(--superficie); color: var(--marinho-forte); font-weight: var(--fw-semi); }
+  .opcoes[hidden] { display: none; }
   .editor { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4) var(--esp-4); display: grid; gap: var(--esp-3); }
   h3 { font-size: var(--fs-300); font-weight: var(--fw-semi); color: var(--marinho-forte); }
   p, small { font-size: var(--fs-200); color: var(--texto-2); }

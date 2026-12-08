@@ -402,9 +402,17 @@ armário, adicionar alguma coisinha, um armário novo, de um jeito simples."
   automático aos eletros para naquele cômodo**: quem desenha são vocês. O
   formulário do item passa a conferir se o eletro cabe nos planejados que
   vocês desenharam. "Voltar ao projeto original" liga o ajuste de novo.
-- **Limites**: as peças fixas do desenho (tampo da pia, nicho do micro) não
-  se editam por aqui. Armário novo não tem divisões nomeadas como os
-  originais: para guardar coisas nele, usem o "Onde guardar" do item.
+- **Peças da obra também** (pedido do Vini em 08/12/2026, com foto:
+  "algumas partes eu não consigo mexer nem nada"): o tampo de pedra, a
+  estrutura da torre do forno, o rodapé e a cuba (e, nos outros cômodos,
+  tanque, vaso, box e pia) se escolhem do mesmo jeito. Têm medidas, ← 5 cm /
+  5 cm →, girar e arrastar, mas não tipo, porta nem nome. Em vez de apagar,
+  **saem**, e a tela sem nada escolhido lista o que saiu com **Pôr de volta**.
+- **O que está dentro vai junto**: arrastar ou girar a torre leva o forno e o
+  micro; o tampo leva o cooktop e a cuba. "Dentro" é caber na pegada e na
+  altura: o cooktop fica na pedra quando o armário de baixo dele anda.
+- **Limite**: armário novo não tem divisões nomeadas como os originais: para
+  guardar coisas nele, usem o "Onde guardar" do item.
 
 ## Passeio em 1ª pessoa (pedido do Vini, 08/12/2026)
 

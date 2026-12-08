@@ -25,7 +25,7 @@ import {
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
-import { comProjeto, encaixar, pilha, sobrepostos, type Projeto } from '../../shared/projeto';
+import { comProjeto, encaixar, pilha, sobrepostos, type Projeto, PREFIXO_PECA, pecasComoModulos } from '../../shared/projeto';
 import { enderecoFoto } from './api';
 import { silhuetas, type Ponto, type Silhueta } from './contorno';
 
@@ -1075,7 +1075,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const plan = planejar(comProjeto(original, projeto[original.id]), info.itens, layout);
       planejados.set(original.id, plan);
       const a = plan.area;
-      for (const p of a.pecas) if (p.fixa) lista.add(construirPeca(p, mats));
+      // Peças da obra (tampo, torre, rodapé, cuba): o editor de planejados
+      // também pega, com o id "peca:..." (shared/projeto.ts).
+      for (const p of a.pecas) {
+        if (!p.fixa) continue;
+        const g = construirPeca(p, mats);
+        g.userData = { area: a.id, idModulo: PREFIXO_PECA + p.id };
+        gruposModulo.set(`${a.id}/${PREFIXO_PECA}${p.id}`, g);
+        lista.add(g);
+      }
       // Onde fica cada coisa: a mesma conta que o "não cabe" usa.
       const mont = montar(a, info.itens, layout);
       montagens.set(a.id, mont);
@@ -2018,7 +2026,10 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   } | null = null;
 
   const chaveModulo = (id: string) => `${areaFoco?.id}/${id}`;
-  const modulosNaTela = (): Modulo[] => (areaFoco ? planejados.get(areaFoco.id)?.area.modulos ?? [] : []);
+  const modulosNaTela = (): Modulo[] => {
+    const a = areaFoco && planejados.get(areaFoco.id)?.area;
+    return a ? [...(a.modulos ?? []), ...pecasComoModulos(a)] : [];
+  };
 
   /** Contorno da coluna escolhida (com tampo e rodapé). Durante o arrasto, na pegada nova. */
   function desenharContorno(pegada?: Ret) {
@@ -2071,12 +2082,13 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const id = acertarModulo(e);
     const p = id && pontoNoChao(e);
-    if (!id || !p) return;
+    const mods = modulosNaTela();
+    const alvo = id ? mods.find((x) => x.id === id) : undefined;
+    if (!id || !p || !alvo) return;
     e.stopImmediatePropagation();
     e.preventDefault();
     tela.setPointerCapture(e.pointerId);
-    const mods = modulosNaTela();
-    const [cx, cz] = meio(mods.find((x) => x.id === id)!.ret);
+    const [cx, cz] = meio(alvo.ret);
     arrastoModulo = { ids: pilha(mods, id), dx: cx - p.x, dz: cz - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false };
     if (moduloEscolhido !== id) escolherModulo(id);
     tela.style.cursor = 'grabbing';
