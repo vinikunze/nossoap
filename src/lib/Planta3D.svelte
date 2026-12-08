@@ -218,7 +218,7 @@
     <div class="arrumar3d" role="group" aria-label="Editar os planejados" bind:offsetHeight={alturaBarra}>
       {#if moduloEscolhido}
         <strong title={moduloEscolhido.modulo.nome}>{moduloEscolhido.modulo.nome}</strong>
-        <span class="so-largo">arraste para mudar de lugar</span>
+        <span class="so-largo">{moduloEscolhido.modulo.quina ? 'para mudar de lugar, separem a quina' : 'arraste para mudar de lugar'}</span>
       {:else}
         <span>{toque ? 'Toque' : 'Clique'} num armário para editar</span>
       {/if}

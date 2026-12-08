@@ -133,12 +133,30 @@ Se der erro, o texto do aviso importa: mandem o print.
       vão junto.
 - [ ] No fim, **Voltar ao projeto original** (ou deixem, se gostaram).
 
+## 4e2. Armário de quina e móveis que se ajeitam (5 min)
+
+- [ ] Nos **Planejados** da Cozinha, criem dois **Armários de baixo** e
+      levem um até a quina, numa parede, e o outro até a outra parede,
+      encostado nele. Os dois viram um **Armário de quina** em L (aparece
+      um aviso). Saiam dos Planejados e toquem nele: abrem as duas portas.
+- [ ] Façam o mesmo com dois **Armários aéreos**: a quina de cima tem uma
+      porta só, na diagonal.
+- [ ] Escolham a quina e toquem em **Separar a quina**: voltam dois.
+- [ ] Arrastem um armário para cima de outro na mesma parede: ele
+      escorrega para o lado em vez de entrar.
+- [ ] No **Arrumar** da Sala, arrastem o rack até a parede do sofá: ele
+      encosta e vira de costas para ela. Arrastem o sofá para cima da
+      mesa: ele para do lado, sem entrar.
+
 ## 4f. Passear por dentro (3 min)
 
 - [ ] Na maquete da **Sala**, toquem em **Passear por dentro**: vocês
       ficam na porta, olhando para dentro.
 - [ ] Toquem no chão perto do sofá: andam até lá. Arrastem para olhar em
       volta. Toquem numa parede: param antes dela.
+- [ ] Andem com as setas (no computador) contra o sofá ou a mesa: param
+      neles. Olhem para o corredor e toquem no chão perto da porta de um
+      quarto: vocês contornam os móveis e entram pela porta.
 - [ ] Pela fileira de baixo, vão para a **Cozinha** e toquem num armário:
       aparece o que vai dentro.
 - [ ] Digam se a altura dos olhos (1,60 m) e a velocidade parecem certas
