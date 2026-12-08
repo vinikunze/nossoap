@@ -127,6 +127,10 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Com nada selecionado, criem um **Armário aéreo** e arrastem até uma
       parede: ele encosta sozinho. Testem **Girar** e **← 5 cm**.
 - [ ] Abram o app no outro celular: o armário novo aparece lá também.
+- [ ] Toquem no **tampo de pedra**: mudem a largura e toquem em **Tirar**.
+      Sem nada escolhido, ele aparece na lista com **Pôr de volta**.
+- [ ] Arrastem a **torre do forno** (a estrutura branca): o forno e o micro
+      vão junto.
 - [ ] No fim, **Voltar ao projeto original** (ou deixem, se gostaram).
 
 ## 4f. Passear por dentro (3 min)

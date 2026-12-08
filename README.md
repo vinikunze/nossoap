@@ -233,6 +233,16 @@ MCP, registre também em `d1_migrations`.
   (`validarProjeto`) e grava o projeto inteiro de uma vez (DELETE + INSERT
   num batch). Armários com a mesma pegada (gavetas empilhadas, torre) andam
   juntos: é a `pilha`.
+- **Peças fixas no editor, vestidas de armário** (`pecasComoModulos`,
+  08/12/2026): cada peça `fixa` vira um `Modulo` com id `peca:<id>` para o
+  editor e a maquete (que registra o grupo dela em `gruposModulo`). Assim
+  medidas, arrasto, `pilha` (a estrutura da torre tem a mesma pegada dos
+  armários dela) e `encaixar` servem sem código novo. O que muda é a
+  gravação: `gravarPeca` escreve em `projeto.pecas[id]` (`ret`, `h`, `y`,
+  `frente`), e "tirar" é `fora: true`, que `comProjeto` filtra. `levarJunto`
+  carrega o que está dentro da coluna (pegada contida, altura dentro da
+  coluna com 5 cm de folga em cima) com uma rotação de verdade (`EIXOS`),
+  para girar a torre girar o forno.
 - **Passeio é um modo do mesmo motor** (`modo: 'passeio'` em
   `src/lib/planta3d.ts`, tela em `Passeio.svelte`, 08/12/2026): em vez de
   uma cena nova, a maquete monta com teto, paredes inteiras, sem

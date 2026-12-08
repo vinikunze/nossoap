@@ -19,6 +19,10 @@ export interface PecaSalva {
   ret: Ret;
   y?: number;
   h: number;
+  /** Virada para outro lado (só quando vocês giraram ou arrastaram para outra parede). */
+  frente?: Frente;
+  /** Tirada por vocês (dá para pôr de volta). */
+  fora?: true;
 }
 
 export interface ProjetoArea {
@@ -39,7 +43,9 @@ export function comProjeto(a: Area, p?: ProjetoArea | null): Area {
     peca.ret = { ...s.ret };
     if (s.y !== undefined) peca.y = s.y;
     peca.h = s.h;
+    if (s.frente) peca.frente = s.frente;
   }
+  b.pecas = b.pecas.filter((peca) => !p.pecas[peca.id]?.fora);
   // Desenhado à mão: o ajuste automático aos eletros não mexe mais.
   delete b.linha;
   delete b.torre;
@@ -120,6 +126,113 @@ export function pilha(mods: Modulo[], id: string): string[] {
   return mods.filter((x) => x.frente === m.frente && mesmoRet(x.ret, m.ret)).map((x) => x.id);
 }
 
+// ---------- peças da obra no editor (tampo, torre, rodapé, cuba...) ----------
+//
+// Pedido do Vini em 08/12/2026, com foto: "algumas partes eu não consigo
+// mexer nem nada". O tampo de pedra, a estrutura da torre do forno, o rodapé
+// e a cuba vinham do projeto como peças fixas, fora do editor. Agora o editor
+// as pega "vestidas de armário" (id com o prefixo peca:): mesmas medidas,
+// mesmo arrasto, mesmo girar. Só não têm tipo, prateleira nem porta, e em
+// vez de apagar, saem (e dá para pôr de volta).
+
+export const PREFIXO_PECA = 'peca:';
+export const ehPeca = (id: string) => id.startsWith(PREFIXO_PECA);
+const idDaPeca = (id: string) => id.slice(PREFIXO_PECA.length);
+
+const NOME_FIXA: Record<string, string> = {
+  nicho: 'Estrutura da torre do forno', rodape: 'Rodapé', tampo: 'Tampo de pedra', cuba: 'Cuba da pia',
+  tanque: 'Tanque', vaso: 'Vaso sanitário', box: 'Box', pia_banheiro: 'Pia do banheiro', guarda_roupa: 'Guarda-roupa',
+};
+
+/** As peças fixas do cômodo, com cara de armário para o editor e a maquete. */
+export function pecasComoModulos(a: Area): Modulo[] {
+  return a.pecas
+    .filter((p) => p.fixa)
+    .map((p) => ({
+      id: PREFIXO_PECA + p.id, nome: NOME_FIXA[p.modelo] ?? NOME_PECA[p.modelo] ?? p.id, tipo: 'aberto' as TipoModulo,
+      ret: { ...p.ret }, y: p.y ?? 0, h: p.h, frente: p.frente ?? 'z+', chaves: [],
+    }));
+}
+
+/** Armários e peças fixas, tudo o que o editor pega. */
+function todos(a: Area, p: ProjetoArea): Modulo[] {
+  return [...p.modulos, ...pecasComoModulos(comProjeto(a, p))];
+}
+
+/** As peças que vocês tiraram do cômodo (para pôr de volta). */
+export function pecasTiradas(a: Area, p: ProjetoArea | null | undefined): { id: string; nome: string }[] {
+  if (!p) return [];
+  return a.pecas
+    .filter((x) => x.fixa && p.pecas[x.id]?.fora)
+    .map((x) => ({ id: x.id, nome: NOME_FIXA[x.modelo] ?? NOME_PECA[x.modelo] ?? x.id }));
+}
+
+export function porDeVolta(p: ProjetoArea, pecaId: string): ProjetoArea {
+  const s = p.pecas[pecaId];
+  if (!s?.fora) return p;
+  const { fora: _, ...resto } = s;
+  return { ...p, pecas: { ...p.pecas, [pecaId]: resto } };
+}
+
+/** Grava medidas, lugar e lado de uma peça fixa (vinda vestida de armário). */
+function gravarPeca(a: Area, p: ProjetoArea, m: Modulo): ProjetoArea {
+  const pid = idDaPeca(m.id);
+  const original = a.pecas.find((x) => x.id === pid);
+  if (!original) return p;
+  const antes = p.pecas[pid] ?? { ret: original.ret, h: original.h, ...(original.y !== undefined ? { y: original.y } : {}) };
+  const s: PecaSalva = { ...antes, ret: { ...m.ret }, h: m.h, frente: m.frente };
+  if (original.y !== undefined || m.y) s.y = m.y;
+  return { ...p, pecas: { ...p.pecas, [pid]: s } };
+}
+
+// Para levar junto o que está dentro de um armário: a direção "ao longo" (u)
+// e "para a frente" (v) de cada lado, como uma rotação de verdade (girar o
+// armário gira o que está dentro).
+const EIXOS: Record<Frente, { u: [number, number]; v: [number, number] }> = {
+  'z+': { u: [1, 0], v: [0, 1] },
+  'x+': { u: [0, -1], v: [1, 0] },
+  'z-': { u: [-1, 0], v: [0, -1] },
+  'x-': { u: [0, 1], v: [-1, 0] },
+};
+
+/**
+ * O que está dentro da coluna (forno e micro na torre, cooktop e cuba no
+ * tampo) vai junto quando ela anda ou gira. "Dentro" é caber na pegada e na
+ * altura da coluna, com 5 cm de folga em cima: o cooktop no tampo vai junto
+ * com o tampo, mas não com o armário embaixo dele (fica na pedra).
+ */
+function levarJunto(a: Area, p: ProjetoArea, ids: string[], de: { frente: Frente; ret: Ret }, para: { frente: Frente; ret: Ret }): ProjetoArea {
+  const b = comProjeto(a, p);
+  const col = todos(a, p).filter((m) => ids.includes(m.id));
+  if (!col.length) return p;
+  const y0 = Math.min(...col.map((m) => (m.rodape ? 0 : m.y))) - 0.02;
+  const y1 = Math.max(...col.map((m) => m.y + m.h + (m.tampo ? 0.03 : 0))) + 0.05;
+  const dentro = (r: Ret) =>
+    r.x >= de.ret.x - 0.02 && r.z >= de.ret.z - 0.02 && r.x + r.w <= de.ret.x + de.ret.w + 0.02 && r.z + r.d <= de.ret.z + de.ret.d + 0.02;
+  const [cx0, cz0] = [de.ret.x + de.ret.w / 2, de.ret.z + de.ret.d / 2];
+  const [cx1, cz1] = [para.ret.x + para.ret.w / 2, para.ret.z + para.ret.d / 2];
+  const e0 = EIXOS[de.frente], e1 = EIXOS[para.frente];
+  const trocaLado = deLado(de.frente) !== deLado(para.frente);
+  const pecas = { ...p.pecas };
+  for (const peca of b.pecas) {
+    if (ids.includes(PREFIXO_PECA + peca.id)) continue;
+    const py = peca.y ?? 0;
+    if (!dentro(peca.ret) || py < y0 || py + peca.h > y1) continue;
+    const mx = peca.ret.x + peca.ret.w / 2 - cx0, mz = peca.ret.z + peca.ret.d / 2 - cz0;
+    const u = mx * e0.u[0] + mz * e0.u[1], v = mx * e0.v[0] + mz * e0.v[1];
+    const nx = cx1 + u * e1.u[0] + v * e1.v[0], nz = cz1 + u * e1.u[1] + v * e1.v[1];
+    const [w, d] = trocaLado ? [peca.ret.d, peca.ret.w] : [peca.ret.w, peca.ret.d];
+    const voltas = (GIRO_LADOS.indexOf(para.frente) - GIRO_LADOS.indexOf(de.frente) + 4) % 4;
+    const antes = pecas[peca.id] ?? { ret: peca.ret, h: peca.h, ...(peca.y !== undefined ? { y: peca.y } : {}) };
+    pecas[peca.id] = {
+      ...antes, ret: { x: arred(nx - w / 2), z: arred(nz - d / 2), w: arred(w), d: arred(d) },
+      ...(voltas ? { frente: girarFrente(peca.frente ?? 'z+', voltas) } : {}),
+    };
+  }
+  return { ...p, pecas };
+}
+const GIRO_LADOS: Frente[] = ['z+', 'x+', 'z-', 'x-'];
+
 export interface Mudanca extends Partial<MedidasModulo> {
   nome?: string;
   tipo?: TipoModulo;
@@ -137,9 +250,10 @@ export function prenderDentro(a: Area, r: Ret): Ret {
 
 /** Edita um armário. Largura e profundidade valem para a coluna inteira e não atravessam a parede. */
 export function editar(a: Area, p: ProjetoArea, id: string, mud: Mudanca): ProjetoArea {
-  const coluna = new Set(pilha(p.modulos, id));
+  const lista = todos(a, p);
+  const coluna = new Set(pilha(lista, id));
   const { largura, profundidade, altura, chao, ...resto } = mud;
-  return {
+  let out: ProjetoArea = {
     ...p,
     modulos: p.modulos.map((m) => {
       let n = m;
@@ -156,9 +270,28 @@ export function editar(a: Area, p: ProjetoArea, id: string, mud: Mudanca): Proje
       return n;
     }),
   };
+  // Peças fixas: a escolhida, ou as da coluna (a estrutura da torre muda de
+  // largura junto com os armários dela).
+  for (const m of lista) {
+    if (!ehPeca(m.id) || !coluna.has(m.id)) continue;
+    let n = m;
+    if (largura !== undefined || profundidade !== undefined) {
+      n = comMedidas(n, { largura, profundidade });
+      n = { ...n, ret: prenderDentro(a, n.ret) };
+    }
+    if (m.id === id) n = comMedidas(n, { altura, chao });
+    if (n !== m) out = gravarPeca(a, out, n);
+  }
+  return out;
 }
 
+/** Apaga um armário. Peça fixa não se apaga: sai do cômodo e dá para pôr de volta. */
 export function apagar(p: ProjetoArea, id: string): ProjetoArea {
+  if (ehPeca(id)) {
+    const pid = idDaPeca(id);
+    const s = p.pecas[pid];
+    return s ? { ...p, pecas: { ...p.pecas, [pid]: { ...s, fora: true } } } : p;
+  }
   return { ...p, modulos: p.modulos.filter((m) => m.id !== id) };
 }
 
@@ -218,21 +351,41 @@ export function encaixar(a: Area, mods: Modulo[], ids: string[], cx: number, cz:
   return { frente, ret, parede };
 }
 
-/** Grava o lugar novo da coluna. */
-export function porNoLugar(p: ProjetoArea, ids: string[], frente: Frente, ret: Ret): ProjetoArea {
+/**
+ * Grava o lugar novo da coluna (armários e peças fixas). O que está dentro
+ * dela vai junto (levarJunto), a não ser que levar seja false (cópia nova,
+ * que não tem nada dentro).
+ */
+export function porNoLugar(a: Area, p: ProjetoArea, ids: string[], frente: Frente, ret: Ret, levar = true): ProjetoArea {
+  const lista = todos(a, p);
   const coluna = new Set(ids);
-  return { ...p, modulos: p.modulos.map((m) => (coluna.has(m.id) ? { ...m, frente, ret: { ...ret } } : m)) };
+  const m0 = lista.find((m) => coluna.has(m.id));
+  let out = levar && m0 ? levarJunto(a, p, ids, { frente: m0.frente, ret: m0.ret }, { frente, ret }) : p;
+  out = { ...out, modulos: out.modulos.map((m) => (coluna.has(m.id) ? { ...m, frente, ret: { ...ret } } : m)) };
+  for (const m of lista) if (ehPeca(m.id) && coluna.has(m.id)) out = gravarPeca(a, out, { ...m, frente, ret: { ...ret } });
+  return out;
+}
+
+/** Anda 5 cm para a direita (+1) ou a esquerda (−1) de quem olha de frente. */
+export function andar(a: Area, p: ProjetoArea, id: string, sentido: 1 | -1): ProjetoArea {
+  const lista = todos(a, p);
+  const x = lista.find((o) => o.id === id);
+  if (!x) return p;
+  const [ux, uz] = EIXOS[x.frente].u;
+  const r = prenderDentro(a, { ...x.ret, x: arred(x.ret.x + ux * 0.05 * sentido), z: arred(x.ret.z + uz * 0.05 * sentido) });
+  return porNoLugar(a, p, pilha(lista, id), x.frente, r);
 }
 
 /** Gira a coluna um quarto de volta no lugar (para um armário solto, de ilha). */
 export function girar(a: Area, p: ProjetoArea, id: string): ProjetoArea {
-  const ids = pilha(p.modulos, id);
-  const m = p.modulos.find((x) => x.id === id);
+  const lista = todos(a, p);
+  const ids = pilha(lista, id);
+  const m = lista.find((x) => x.id === id);
   if (!m) return p;
   const larg = deLado(m.frente) ? m.ret.d : m.ret.w;
   const prof = deLado(m.frente) ? m.ret.w : m.ret.d;
   const frente = girarFrente(m.frente, 1);
-  return porNoLugar(p, ids, frente, prenderDentro(a, pegada(frente, larg, prof, m.ret.x + m.ret.w / 2, m.ret.z + m.ret.d / 2)));
+  return porNoLugar(a, p, ids, frente, prenderDentro(a, pegada(frente, larg, prof, m.ret.x + m.ret.w / 2, m.ret.z + m.ret.d / 2)));
 }
 
 // ---------- um armário em cima do outro ----------
@@ -348,6 +501,7 @@ export function adicionar(a: Area, p: ProjetoArea, modelo: ModeloNovo, semente =
 
 /** Uma coluna igual, logo ao lado (na mesma parede). */
 export function duplicar(a: Area, p: ProjetoArea, id: string, semente = Date.now()): { projeto: ProjetoArea; id: string } {
+  if (ehPeca(id)) return { projeto: p, id };
   const ids = pilha(p.modulos, id);
   if (!ids.length) return { projeto: p, id };
   const mods = [...p.modulos];
@@ -372,7 +526,7 @@ export function duplicar(a: Area, p: ProjetoArea, id: string, semente = Date.now
   const novos = mods.slice(p.modulos.length);
   const r = novos.find((x) => x.id === principal)!.ret;
   const e = encaixar(a, mods, novos.map((x) => x.id), r.x + r.w / 2, r.z + r.d / 2);
-  return { projeto: porNoLugar({ ...p, modulos: mods }, novos.map((x) => x.id), e.frente, e.ret), id: principal };
+  return { projeto: porNoLugar(a, { ...p, modulos: mods }, novos.map((x) => x.id), e.frente, e.ret, false), id: principal };
 }
 
 // ---------- conferência do que chega do aparelho ----------
@@ -426,7 +580,11 @@ export function validarProjeto(v: unknown): Projeto {
     for (const [id, x] of entradas) {
       if (!ID.test(id)) throw new Error('Projeto inválido.');
       const p = x as Record<string, unknown>;
-      pecas[id] = { ret: ret(p?.ret), h: num(p?.h, 0, 2.8), ...(p?.y !== undefined ? { y: num(p.y, 0, 2.8) } : {}) };
+      pecas[id] = {
+        ret: ret(p?.ret), h: num(p?.h, 0, 2.8), ...(p?.y !== undefined ? { y: num(p.y, 0, 2.8) } : {}),
+        ...(FRENTES.includes(p?.frente as Frente) ? { frente: p.frente as Frente } : {}),
+        ...(p?.fora === true ? { fora: true as const } : {}),
+      };
     }
     out[area as AreaId] = { modulos, pecas };
   }
