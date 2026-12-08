@@ -20,6 +20,11 @@ Na tela inicial, com a maquete à vista:
       direção dos dedos**, não do meio da tela.
 - [ ] **Dois dedos arrastando juntos**: a maquete passeia (anda para o lado),
       e a página não rola junto.
+- [ ] **Depois do zoom** (pinça abrindo): **um dedo** para os lados e para
+      cima/baixo **anda** pela maquete, sem voltar para o meio. **Dois dedos**
+      giram. A dica embaixo da maquete diz "um dedo anda".
+- [ ] Pinça fechando até a vista de longe: um dedo de lado volta a girar.
+- [ ] Pinça com um dedo em cima do **nome de um cômodo**: dá zoom do mesmo jeito.
 - [ ] Botão ↺: volta para a vista inicial.
 - [ ] Repitam dentro de um cômodo (toquem num cômodo para entrar).
 
@@ -98,6 +103,17 @@ Se der erro, o texto do aviso importa: mandem o print.
 | | | | | |
 | | | | | |
 | | | | | |
+
+## 4d. Planejados que se ajustam (3 min)
+
+- [ ] Abram a **Geladeira** e anotem a largura de verdade (ou digitem 80 só
+      para ver): abaixo dos campos aparece "Cabe: os planejados se ajustam
+      (vão da geladeira … → … cm, gaveteiro … → … cm)".
+- [ ] Salvem e olhem a maquete da cozinha: o vão da geladeira mudou, o
+      gaveteiro cedeu e **a pia ficou no mesmo lugar**. Embaixo, o quadro
+      dourado com as medidas para o marceneiro.
+- [ ] Digitem 100 cm: aparece "não cabe … faltam 2 cm" e a maquete não muda.
+      Voltem para a medida certa.
 
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 

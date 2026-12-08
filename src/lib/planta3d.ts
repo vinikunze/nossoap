@@ -17,8 +17,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, miniaturaDo,
-  prenderNaArea, meio, montar, caixasDe, conflitos, NOME_PECA, vaiNoChao,
-  type Conflito, type Montagem,
+  prenderNaArea, meio, montar, caixasDe, conflitos, planejar, NOME_PECA, vaiNoChao,
+  type Conflito, type Montagem, type Planejado, type Ajuste,
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
@@ -54,6 +54,10 @@ export interface Opcoes {
   aoAvisos?: (avisos: Conflito[]) => void;
   /** Fita métrica: quantos pontos já marcou e a distância (com 2 pontos). */
   aoMedir?: (m: Medicao) => void;
+  /** Os planejados que mudaram de tamanho para caber os eletros. */
+  aoAjustes?: (ajustes: Ajuste[]) => void;
+  /** Passou a estar com zoom (ou deixou): no toque, os gestos mudam. */
+  aoAproximar?: (perto: boolean) => void;
 }
 
 export interface Medicao {
@@ -775,7 +779,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   for (const p of PORTAS) if (noFoco(p.eixo === 'x', p.linha, p.de, p.ate)) porta(p);
 
   // Peças fixas (vêm com o apartamento).
-  for (const a of areasVisiveis) for (const p of a.pecas) if (p.fixa) mundo.add(construirPeca(p, mats));
+  // As de cômodo com planejados que se ajustam (cozinha) vão junto com a lista,
+  // porque o tampo, o rodapé e o nicho mudam de tamanho com os eletros.
+  for (const a of areasVisiveis) if (!a.linha && !a.torre) for (const p of a.pecas) if (p.fixa) mundo.add(construirPeca(p, mats));
 
   // ---------- fotos dos produtos ----------
   //
@@ -1011,9 +1017,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     arrasto = null;
     estados.clear();
     montagens.clear();
-    for (const a of areasVisiveis) {
-      const info = infos.find((i) => i.id === a.id);
+    planejados.clear();
+    for (const original of areasVisiveis) {
+      const info = infos.find((i) => i.id === original.id);
       if (!info) continue;
+      // Os planejados no tamanho dos eletros de vocês (sem ferir o projeto).
+      const plan = planejar(original, info.itens, layout);
+      planejados.set(original.id, plan);
+      const a = plan.area;
+      if (a.linha || a.torre) for (const p of a.pecas) if (p.fixa) lista.add(construirPeca(p, mats));
       // Onde fica cada coisa: a mesma conta que o "não cabe" usa.
       const mont = montar(a, info.itens, layout);
       montagens.set(a.id, mont);
@@ -1098,6 +1110,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   // ---------- não cabe: marca em vermelho no chão ----------
 
   const montagens = new Map<AreaId, Montagem>();
+  const planejados = new Map<AreaId, Planejado>();
   let avisos = new THREE.Group();
   const linhaAviso = new THREE.LineBasicMaterial({ color: 0xc0392b });
   const fundoAviso = new THREE.MeshBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.16, depthWrite: false });
@@ -1112,17 +1125,22 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     avisos.removeFromParent();
     avisos = new THREE.Group();
     const todos: Conflito[] = [];
+    const ajustes: Ajuste[] = [];
     for (const [id, mont] of montagens) {
-      const a = AREAS.find((x) => x.id === id)!;
+      const plan = planejados.get(id);
+      const a = plan?.area ?? AREAS.find((x) => x.id === id)!;
+      if (plan) ajustes.push(...plan.ajustes);
       let caixas = caixasDe(a, mont);
       if (arrasto?.moveu && arrasto.area.id === id) {
         const g = arrasto.g;
         const { w, d } = g.userData.pegada as { w: number; d: number };
         caixas = caixas.map((c) => (c.id === g.userData.chave ? { ...c, ret: { x: g.position.x - w / 2, z: g.position.z - d / 2, w, d } } : c));
       }
-      const achados = conflitos(a, caixas);
+      // Não coube nem ajustando os planejados: o aviso explica quanto falta.
+      const achados = [...(plan?.avisos ?? []), ...conflitos(a, caixas)];
       for (const c of achados) {
-        const cx = caixas.find((x) => x.id === c.id)!;
+        const cx = caixas.find((x) => x.id === c.id);
+        if (!cx) continue;
         const r = retangulo(cx.ret.w + 0.04, cx.ret.d + 0.04, linhaAviso);
         r.position.set(cx.ret.x + cx.ret.w / 2, 0.014, cx.ret.z + cx.ret.d / 2);
         avisos.add(r);
@@ -1136,10 +1154,11 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     }
     mundo.add(avisos);
     // Só avisa a tela quando muda (no arrasto, isto roda a cada movimento).
-    const chave = JSON.stringify(todos);
+    const chave = JSON.stringify([todos, ajustes]);
     if (chave !== ultimosAvisos) {
       ultimosAvisos = chave;
       opcoes.aoAvisos?.(todos);
+      opcoes.aoAjustes?.(ajustes);
     }
     pedirQuadro();
   }
@@ -1386,13 +1405,47 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   const foco = areaFoco?.ret ?? { x: 0, z: 0, w: LARGURA, d: FUNDO };
   const alvo = new THREE.Vector3(foco.x + foco.w / 2 - LARGURA / 2, geral ? 0 : 0.6, foco.z + foco.d / 2 - FUNDO / 2);
   controles.target.copy(alvo);
-  // Passear tem limite: o centro da câmera não sai de perto do cômodo (ou do
-  // apartamento), para ninguém se perder no vazio.
-  controles.cursor.copy(alvo);
-  // No apartamento inteiro, 80% da meia diagonal: dá para centrar a cozinha
-  // ou o quarto, mas o canto não chega ao meio da tela. No cômodo, um pouco
-  // além da parede, para olhar um armário de frente.
-  controles.maxTargetRadius = geral ? Math.hypot(foco.w, foco.d) * 0.4 : Math.hypot(foco.w, foco.d) / 2 + 0.3;
+  // Passear tem limite: o centro da câmera não sai do cômodo (ou do
+  // apartamento), para ninguém se perder no vazio. É um retângulo, não o
+  // círculo dos controles (maxTargetRadius): aquele brigava com o zoom no
+  // dedo. O zoom levava o centro até a beirada, o círculo puxava de volta para
+  // o meio no quadro seguinte, e depois disso arrastar para o lado quase não
+  // andava (Vini, 08/12/2026: "depois que eu dou zoom, não consigo mexer pros
+  // lados, como se ele centralizasse"). Aqui, passou da borda: câmera e
+  // centro andam juntos só o que passou, sem girar nem voltar ao meio.
+  const folga = geral ? 0 : 0.3;
+  const limite = {
+    x0: foco.x - LARGURA / 2 - folga, x1: foco.x + foco.w - LARGURA / 2 + folga,
+    z0: foco.z - FUNDO / 2 - folga, z1: foco.z + foco.d - FUNDO / 2 + folga,
+  };
+  function prenderCentro() {
+    const t = controles.target;
+    const dx = THREE.MathUtils.clamp(t.x, limite.x0, limite.x1) - t.x;
+    const dz = THREE.MathUtils.clamp(t.z, limite.z0, limite.z1) - t.z;
+    if (!dx && !dz) return;
+    t.x += dx; t.z += dz;
+    camera.position.x += dx; camera.position.z += dz;
+  }
+  // Com zoom, no toque, um dedo ANDA pela maquete (como num mapa) e dois dedos
+  // dão zoom e giram. De longe, como antes: um dedo de lado gira e na vertical
+  // rola a página; dois dedos dão zoom e andam. Sem isso, depois do zoom o
+  // dedo de lado girava em volta do centro, e parecia que a maquete "voltava
+  // para o meio" (Vini, 08/12/2026). Perto, a página não rola por cima da
+  // maquete: para rolar, toque fora dela ou afaste.
+  let perto = false;
+  function ajustarToque() {
+    const agora = camera.position.distanceTo(controles.target) < distancia * 0.8;
+    if (agora === perto) return;
+    perto = agora;
+    controles.touches = perto
+      ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
+      : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    tela.style.touchAction = perto ? 'none' : 'pan-y';
+    opcoes.aoAproximar?.(perto);
+  }
+
+  // Só no desenvolvimento: os testes de navegador leem a câmera por aqui.
+  if (import.meta.env.DEV) Object.assign(host, { __camera: { camera, controles } });
   const POLAR = geral ? 0.72 : 0.95;
   // Tela em pé (celular): a planta, que é comprida, gira 90° para ocupar a altura.
   let azimute = 0;
@@ -1593,6 +1646,8 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       continuar = true;
     }
     if (controles.update()) continuar = true;
+    prenderCentro();
+    ajustarToque();
     if (animarModulos()) continuar = true;
     esconderParedesDaFrente();
     renderer.render(cena, camera);

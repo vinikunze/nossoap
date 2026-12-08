@@ -4,7 +4,7 @@
   // móvel sólido na hora.
   import { onMount } from 'svelte';
   import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler } from '@lucide/svelte';
-  import type { AreaId, Conflito } from '../../shared/planta';
+  import type { AreaId, Conflito, Ajuste } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
@@ -50,17 +50,21 @@
   }
   // Toque (celular) ou mouse: a explicação dos gestos muda.
   const toque = matchMedia('(pointer: coarse)').matches;
+  // Com zoom, um dedo anda e dois giram (ver ajustarToque em planta3d.ts).
+  let perto = $state(false);
   const dica = $derived(
     medindo
-      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para girar`
+      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para ${toque && perto ? 'andar' : 'girar'}`
       : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
-        : 'Arraste um móvel para mudar de lugar · arraste o chão para girar'
+        : `Arraste um móvel para mudar de lugar · arraste o chão para ${toque && perto ? 'andar' : 'girar'}`
       : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
       (toque
-        ? ' · arraste de lado para girar · dois dedos aproximam e passeiam'
+        ? perto
+          ? ' · um dedo anda · dois dedos giram e afastam'
+          : ' · arraste de lado para girar · dois dedos aproximam e passeiam'
         : ' · arraste para girar · Ctrl + rodinha aproxima onde está o mouse · botão direito passeia'),
   );
 
@@ -95,6 +99,7 @@
 
   // "Não cabe": o que a maquete achou (só os do cômodo, fora da vista geral).
   let avisos = $state<Conflito[]>([]);
+  let ajustes = $state<Ajuste[]>([]);
   const avisosDoEscolhido = $derived(escolhido ? avisos.filter((a) => a.id === escolhido!.chave) : []);
 
   function temWebGL(): boolean {
@@ -129,7 +134,9 @@
           aoVoltarMovel: (chave) => estado.voltarMovel(chave),
           aoSelecionar: (m) => (escolhido = m),
           aoAvisos: (a) => (avisos = a),
+          aoAjustes: (a) => (ajustes = a),
           aoMedir: (m) => (medicao = m),
+          aoAproximar: (v) => (perto = v),
         });
         situacao = 'pronta';
       })
@@ -220,6 +227,17 @@
           ? 'Usando as medidas que vocês tiraram do cômodo.'
           : 'A planta é aproximada: na dúvida, meçam (dá para pôr as medidas reais em Ajustes).'}
       </small>
+    </section>
+  {/if}
+  {#if ajustes.length && situacao === 'pronta'}
+    <section class="ajustes3d" aria-live="polite">
+      <h3><Ruler size={16} /> Planejados ajustados aos eletros de vocês</h3>
+      <ul>
+        {#each ajustes as a (a.nome)}
+          <li><span>{a.nome[0].toUpperCase() + a.nome.slice(1)}</span> <span class="num">{a.de_cm} → {a.para_cm} cm</span></li>
+        {/each}
+      </ul>
+      <small>As paredes, a ordem dos móveis e a pia ficam como no projeto. Levem estas medidas para o marceneiro conferir.</small>
     </section>
   {/if}
   {#if provador.length && situacao === 'pronta'}
@@ -416,6 +434,11 @@
   /* Avisos de espaço e provador, embaixo da maquete. */
   .avisos3d, .provador3d { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
   .avisos3d { background: var(--vermelho-suave); }
+  .ajustes3d { border-top: 1px solid var(--borda); background: var(--dourado-suave); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
+  .ajustes3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
+  .ajustes3d ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--fs-200); }
+  .ajustes3d li { display: flex; justify-content: space-between; gap: var(--esp-3); }
+  .ajustes3d small { font-size: var(--fs-100); color: var(--texto-2); }
   .avisos3d h3, .provador3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
   .avisos3d h3 { color: var(--vermelho); }
   .provador3d h3 { color: var(--marinho-forte); }
@@ -519,6 +542,12 @@
   .palco :global(.rotulo3d strong) { overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-semi); }
   .palco :global(.rotulo3d span) { color: var(--dourado-claro); font-weight: var(--fw-bold); }
   .palco :global(.rotulo3d:hover:not(:disabled)) { background: var(--marinho-forte); }
+  /* No toque, o nome do cômodo deixa o dedo passar para a maquete: um dedo da
+     pinça que caía nele não chegava, e o zoom virava giro (08/12/2026). Tocar
+     no cômodo continua entrando nele, pelo toque no chão. */
+  @media (pointer: coarse) {
+    .palco :global(.rotulo3d) { pointer-events: none; }
+  }
   .palco :global(.rotulo3d.entrada3d) { background: var(--dourado-claro); color: var(--marinho-forte); font-weight: var(--fw-bold); pointer-events: none; }
     .palco :global(.rotulo3d:disabled) { background: rgb(255 255 255 / 0.9); color: var(--texto-3); box-shadow: none; cursor: default; }
   .palco :global(.dica3d) {

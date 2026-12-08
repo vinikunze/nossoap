@@ -338,6 +338,40 @@ redesenhada em metros em `shared/planta.ts`.
   na hora some. Depois de chegar, quem reservou não consegue mais desfazer
   pelo link.
 
+## Planejados que se ajustam aos eletros (pedido do Vini, 08/12/2026)
+
+"Conforme eu for colocando eletrodomésticos, móveis, vá alterando para que as
+coisas caibam nos móveis planejados, mas sem ferir o projeto."
+
+- **O que o projeto garante e não muda**: paredes, portas, janelas, a ordem
+  dos móveis na parede e o **armário da pia** (o ponto de água e esgoto está
+  na obra; mexer nele é mexer em encanamento).
+- **O que pode mudar**: a largura dos vãos e armários em volta dos eletros.
+  Na cozinha, a linha da parede tem, nesta ordem: vão da geladeira, torre do
+  forno, armário do cooktop, **gaveteiro** e armário da pia. Quando um eletro
+  com largura anotada não cabe no vão (ou sobra muito), o vão vira a largura
+  do eletro **mais a folga de ventilação**, e quem cede ou ganha a diferença é
+  o **gaveteiro**, até um mínimo de 30 cm. As portas e o vão do lado de lá da
+  pia não andam.
+- **Torre do forno, na altura**: com as alturas do forno e do micro-ondas, o
+  micro sobe o que for preciso e o armário de cima encolhe, até 20 cm.
+- **Quando nem ajustando cabe**, o projeto fica como está e aparece o aviso
+  vermelho dizendo quanto falta ("faltam 2 cm"). O app nunca empurra a pia
+  nem atravessa parede para fazer caber.
+- Onde aparece: na maquete do cômodo, um quadro dourado "Planejados
+  ajustados aos eletros de vocês" com cada mudança (de → para, em cm), para
+  levar ao marceneiro; e no formulário do item, ao digitar a largura ou a
+  altura de um eletro da linha: "Cabe: os planejados se ajustam (vão da
+  geladeira 71 → 85 cm, gaveteiro 62 → 48 cm)" ou "Não cabe nos planejados
+  nem ajustando: faltam X cm".
+- Eletro que vocês arrastaram para outro lugar no "Arrumar" não mexe nos
+  planejados.
+- **Por enquanto só a cozinha.** Lavanderia (máquina entre o tanque e a
+  parede) e guarda-roupa do quarto ainda não se ajustam: continuam com o
+  "não cabe" de sempre.
+- As folgas (5 cm na geladeira, 5,6 no forno, 10 no cooktop) são estimativas.
+  Cada fabricante pede uma no manual de instalação; o marceneiro confere.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero

@@ -84,6 +84,28 @@ export interface Modulo {
   chaves: string[];
 }
 
+/**
+ * Uma coluna da fileira de móveis planejados (ver planejar). Onde ela fica no
+ * projeto sai do próprio móvel que a marca, então estica junto com as
+ * medidas reais da planta.
+ */
+export interface Coluna {
+  id: string;
+  /** Como aparece nos avisos: "gaveteiro". */
+  nome: string;
+  marca: { modulo?: string; peca?: string };
+  /** Eletros que moram nela (ids de peça): o mais largo manda. */
+  eletros?: string[];
+  /** Quanto a coluna tem além do eletro (folga, laterais do móvel), em metros. */
+  folga?: number;
+  /** Não sai do lugar: a pia (ponto de água e esgoto). */
+  fixa?: boolean;
+  /** Fica com o que sobrar (o gaveteiro). */
+  flex?: boolean;
+  /** Menor largura que ainda é um móvel de verdade, em metros. */
+  min: number;
+}
+
 export interface Area {
   id: AreaId;
   /** Nome na planta original. */
@@ -96,6 +118,10 @@ export interface Area {
   modulos?: Modulo[];
   /** Módulo que recebe o que não combina com nenhum outro. */
   moduloPadrao?: string;
+  /** Planejados em fileira numa parede: se ajustam aos eletros (planejar). */
+  linha?: { eixo: 'x' | 'z'; colunas: Coluna[] };
+  /** Torre quente: forno embaixo, micro-ondas em cima, armário por cima dos dois. */
+  torre?: { forno: string; micro: string; nicho: string; acima: string };
 }
 
 /** Tamanho total da planta. Muda com as medidas reais (ver aplicarMedidas). */
@@ -227,6 +253,20 @@ export const AREAS: Area[] = [
         chaves: ['copo', 'taca', 'xicara', 'caneca', 'jarra'] },
     ],
     moduloPadrao: 'diversos',
+    // Os planejados se ajustam aos eletros de vocês (pedido do Vini em
+    // 08/12/2026), sem ferir o projeto: as paredes, a ordem das colunas e a
+    // pia (ponto de água) ficam; o gaveteiro absorve a diferença.
+    linha: {
+      eixo: 'z',
+      colunas: [
+        { id: 'geladeira', nome: 'vão da geladeira', marca: { peca: 'geladeira' }, eletros: ['geladeira'], folga: 0.05, min: 0.5 },
+        { id: 'torre', nome: 'torre do forno', marca: { modulo: 'formas' }, eletros: ['forno', 'microondas'], folga: 0.056, min: 0.45 },
+        { id: 'cooktop', nome: 'armário do cooktop', marca: { modulo: 'panelas' }, eletros: ['cooktop'], folga: 0.1, min: 0.45 },
+        { id: 'gaveteiro', nome: 'gaveteiro', marca: { modulo: 'talheres' }, flex: true, min: 0.3 },
+        { id: 'pia', nome: 'armário da pia', marca: { modulo: 'pia' }, fixa: true, min: 0.5 },
+      ],
+    },
+    torre: { forno: 'forno', micro: 'microondas', nicho: 'nicho', acima: 'diversos' },
     apoio: { x: 1.2, z: 2.3, w: 1.0, d: 0.9, y: 0 },
   },
   {
@@ -609,7 +649,7 @@ export interface Caixa {
   sujeito: boolean;
 }
 
-export type TipoConflito = 'tamanho' | 'movel' | 'porta';
+export type TipoConflito = 'tamanho' | 'movel' | 'porta' | 'planejado';
 
 export interface Conflito {
   id: string;
@@ -707,6 +747,12 @@ export interface Montagem {
   distribuicao: Distribuicao;
 }
 
+/** O item que dá a foto e as medidas da peça (não um que só "acompanha"). */
+function principalDa(a: Area, p: Peca, its: Item[] | undefined): Item | undefined {
+  const proprios = its?.filter((i) => pecaDoItem(a, i.nome) === p) ?? [];
+  return proprios.find((i) => i.foto) ?? proprios.find((i) => i.largura_cm || i.profundidade_cm || i.altura_cm);
+}
+
 export function montar(a: Area, itens: Item[], layout: Record<string, Layout>): Montagem {
   const distribuicao = distribuir(a, itens);
   const pecas: PecaMontada[] = a.pecas.filter((p) => !p.fixa).map((p) => {
@@ -714,8 +760,7 @@ export function montar(a: Area, itens: Item[], layout: Record<string, Layout>): 
     const chave = chavePeca(a.id, p);
     const doLugar = movel ? pecaNoLugar(a, p, layout[chave]) : p;
     const its = distribuicao.pecas.get(p.id);
-    const proprios = its?.filter((i) => pecaDoItem(a, i.nome) === p) ?? [];
-    const principal = proprios.find((i) => i.foto) ?? proprios.find((i) => i.largura_cm || i.profundidade_cm || i.altura_cm);
+    const principal = principalDa(a, p, its);
     return { peca: p, lugar: pecaComMedidas(a, doLugar, principal), itens: its, principal, situacao: situacao(its), chave, movel };
   });
   const noChao = distribuicao.pequenos.filter(vaiNoChao).map((item, k): ItemMontado => {
@@ -751,6 +796,161 @@ export function caixasDe(a: Area, m: Montagem): Caixa[] {
     caixas.push({ id: n.chave, nome: n.item.nome, ret: n.ret, y: 0, h: n.item.altura_cm ? n.item.altura_cm / 100 : 0.5, sujeito: true });
   }
   return caixas;
+}
+
+// ---------- planejados que se ajustam (pedido do Vini em 08/12/2026) ----------
+//
+// "Conforme eu for colocando eletrodomésticos, vá alterando para que as coisas
+// caibam nos móveis planejados, mas sem ferir o projeto."
+//
+// O projeto que não se mexe: paredes, portas, a ordem das colunas na parede
+// e a pia (ponto de água e esgoto). O que se mexe: a largura de cada coluna.
+// A coluna de um eletro com medida fica do tamanho dele mais a folga (a
+// geladeira de 62 cm ganha um vão de 67); o gaveteiro fica com o que sobra,
+// nunca menos de 30 cm. Não coube nem assim: fica o desenho do projeto e um
+// aviso dizendo quanto falta. Na torre, o forno e o micro-ondas empurram o
+// armário de cima, que não fica com menos de 20 cm.
+// Os móveis vão por faixas, como as medidas reais da planta: tudo dentro de
+// uma coluna (armário de baixo, aéreo, tampo, rodapé) estica com ela.
+
+export interface Ajuste {
+  /** "gaveteiro", "vão da geladeira". */
+  nome: string;
+  de_cm: number;
+  para_cm: number;
+}
+
+export interface Planejado {
+  /** O cômodo com os planejados no tamanho certo (cópia; o original não muda). */
+  area: Area;
+  ajustes: Ajuste[];
+  /** O que não coube nem ajustando. */
+  avisos: Conflito[];
+}
+
+const cm = (m: number) => Math.round(m * 100);
+
+export function planejar(a: Area, itens: Item[], layout: Record<string, Layout> = {}): Planejado {
+  if (!a.linha && !a.torre) return { area: a, ajustes: [], avisos: [] };
+  const nova: Area = structuredClone(a);
+  const ajustes: Ajuste[] = [];
+  const avisos: Conflito[] = [];
+  const dist = distribuir(a, itens);
+  /** O item da peça, se ela não foi arrastada para fora do lugar. */
+  const itemDa = (id: string) => {
+    const p = a.pecas.find((x) => x.id === id);
+    if (!p || layout[chavePeca(a.id, p)]) return undefined;
+    return principalDa(a, p, dist.pecas.get(p.id));
+  };
+
+  if (a.linha) {
+    const { eixo, colunas } = a.linha;
+    const ini = (r: Ret) => (eixo === 'z' ? r.z : r.x);
+    const tam = (r: Ret) => (eixo === 'z' ? r.d : r.w);
+    const marca = (c: Coluna) => (c.marca.modulo ? a.modulos?.find((m) => m.id === c.marca.modulo) : a.pecas.find((p) => p.id === c.marca.peca))!.ret;
+    const faixas = colunas.map((c) => [ini(marca(c)), ini(marca(c)) + tam(marca(c))]);
+    // Limites contíguos: entre duas colunas, o meio da fresta.
+    const b = [faixas[0][0], ...faixas.slice(1).map((f, i) => (faixas[i][1] + f[0]) / 2), faixas[faixas.length - 1][1]];
+    const L = colunas.map((_, i) => b[i + 1] - b[i]);
+    const precisa = colunas.map((c, i) => {
+      if (c.fixa || c.flex || !c.eletros) return L[i];
+      const larguras = c.eletros.map((e) => itemDa(e)?.largura_cm).filter((v): v is number => !!v);
+      return larguras.length ? Math.max(Math.max(...larguras) / 100 + (c.folga ?? 0), c.min) : L[i];
+    });
+    const novos = [...L];
+    // Trechos entre colunas fixas: em cada um, o flexível fecha a conta.
+    let k = 0;
+    while (k < colunas.length) {
+      if (colunas[k].fixa) { k++; continue; }
+      let fim = k;
+      while (fim < colunas.length && !colunas[fim].fixa) fim++;
+      const trecho = colunas.slice(k, fim).map((c, j) => ({ c, i: k + j }));
+      const flex = trecho.find((t) => t.c.flex);
+      const total = b[fim] - b[k];
+      const fixo = trecho.filter((t) => t !== flex).reduce((s, t) => s + precisa[t.i], 0);
+      const sobra = total - fixo;
+      const mudou = trecho.some((t) => t !== flex && Math.abs(precisa[t.i] - L[t.i]) > 0.005);
+      if (mudou && flex && sobra >= flex.c.min - 0.001) {
+        for (const t of trecho) novos[t.i] = t === flex ? sobra : precisa[t.i];
+      } else if (mudou) {
+        // Não cabe nem ajustando: avisa pelo eletro que mais cresceu.
+        const pior = trecho.filter((t) => t !== flex).sort((x, y) => (precisa[y.i] - L[y.i]) - (precisa[x.i] - L[x.i]))[0];
+        const eletro = pior.c.eletros!.map((e) => ({ e, i: itemDa(e) })).filter((x) => x.i?.largura_cm)
+          .sort((x, y) => y.i!.largura_cm! - x.i!.largura_cm!)[0];
+        const falta = flex ? flex.c.min - sobra : fixo - total;
+        if (eletro && falta > 0.004) {
+          const p = a.pecas.find((x) => x.id === eletro.e)!;
+          avisos.push({
+            id: chavePeca(a.id, p), nome: eletro.i!.nome, tipo: 'planejado',
+            texto: `${eletro.i!.nome} (${eletro.i!.largura_cm} cm) não cabe nos planejados nem ajustando: faltam ${cm(falta)} cm` +
+              (flex ? ` (o ${flex.c.nome} ficaria com menos de ${cm(flex.c.min)} cm)` : ''),
+          });
+        }
+      }
+      k = fim;
+    }
+    const nb = [b[0]];
+    novos.forEach((l) => nb.push(nb[nb.length - 1] + l));
+    if (nb.some((v, i) => Math.abs(v - b[i]) > 0.002)) {
+      colunas.forEach((c, i) => {
+        if (Math.abs(novos[i] - L[i]) >= 0.01) ajustes.push({ nome: c.nome, de_cm: cm(L[i]), para_cm: cm(novos[i]) });
+      });
+      // Faixas: um ponto dentro da coluna i vai para o mesmo lugar relativo da coluna nova.
+      const mapa = (v: number) => {
+        if (v <= b[0]) return v;
+        for (let i = 0; i < colunas.length; i++) {
+          if (v <= b[i + 1] + 1e-9) return nb[i] + ((v - b[i]) * (nb[i + 1] - nb[i])) / (b[i + 1] - b[i]);
+        }
+        return v - b[b.length - 1] + nb[nb.length - 1];
+      };
+      const mover = (r: Ret) => {
+        const i0 = ini(r), i1 = i0 + tam(r);
+        const n0 = mapa(i0), n1 = mapa(i1);
+        if (eixo === 'z') { r.z = n0; r.d = n1 - n0; } else { r.x = n0; r.w = n1 - n0; }
+      };
+      nova.pecas.forEach((p) => mover(p.ret));
+      nova.modulos?.forEach((m) => mover(m.ret));
+      // Eletro no meio da sua coluna (a folga sai igual dos dois lados).
+      colunas.forEach((c, i) => {
+        if (Math.abs(novos[i] - L[i]) < 0.005) return; // coluna que não mudou: fica como no desenho
+        for (const e of c.eletros ?? []) {
+          const p = nova.pecas.find((x) => x.id === e)!;
+          const meioNovo = (nb[i] + nb[i + 1]) / 2;
+          if (eixo === 'z') p.ret.z = meioNovo - p.ret.d / 2; else p.ret.x = meioNovo - p.ret.w / 2;
+        }
+      });
+    }
+  }
+
+  if (a.torre) {
+    const t = a.torre;
+    const forno = nova.pecas.find((p) => p.id === t.forno)!;
+    const micro = nova.pecas.find((p) => p.id === t.micro)!;
+    const nicho = nova.pecas.find((p) => p.id === t.nicho)!;
+    const acima = nova.modulos!.find((m) => m.id === t.acima)!;
+    const hForno = (itemDa(t.forno)?.altura_cm ?? 0) / 100 || forno.h;
+    const hMicro = (itemDa(t.micro)?.altura_cm ?? 0) / 100 || micro.h;
+    const yMicro = Math.max(micro.y ?? 0, (forno.y ?? 0) + hForno + 0.04);
+    const topo = yMicro + hMicro + 0.04;
+    const topoNicho = (nicho.y ?? 0) + nicho.h;
+    const teto = acima.y + acima.h;
+    if (topo > topoNicho + 0.001 && teto - topo < 0.2) {
+      const nomes = [itemDa(t.forno)?.nome, itemDa(t.micro)?.nome].filter(Boolean).join(' e ');
+      avisos.push({
+        id: chavePeca(a.id, itemDa(t.micro) ? micro : forno), nome: nomes, tipo: 'planejado',
+        texto: `${nomes} não ${nomes.includes(' e ') ? 'cabem' : 'cabe'} na torre: faltam ${cm(topo - (teto - 0.2))} cm de altura`,
+      });
+    } else {
+      micro.y = yMicro;
+      if (topo > topoNicho + 0.001) {
+        ajustes.push({ nome: 'armário em cima da torre', de_cm: cm(acima.h), para_cm: cm(teto - topo) });
+        nicho.h = topo - (nicho.y ?? 0);
+        acima.y = topo;
+        acima.h = teto - topo;
+      }
+    }
+  }
+  return { area: nova, ajustes, avisos };
 }
 
 // ---------- medidas reais (pedido do Vini em 07/12/2026) ----------

@@ -129,7 +129,7 @@ describe('sugestões', () => {
   });
 });
 
-import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO, areaProvavel } from '../shared/planta';
+import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO, areaProvavel, planejar } from '../shared/planta';
 
 describe('planta', () => {
   const peca = (a: string, nome: string) => pecaDoItem(area(a)!, nome)?.id;
@@ -551,5 +551,96 @@ describe('cômodo provável de um item que veio pelo link', () => {
     expect(areaProvavel(ids, 'Xbox Game Pass')).toBeUndefined();
     expect(areaProvavel(['sala', 'bwc'], 'Geladeira Brastemp')).toBeUndefined();
     expect(areaProvavel([null, undefined], 'Geladeira')).toBeUndefined();
+  });
+});
+
+describe('planejados que se ajustam aos eletros (sem ferir o projeto)', () => {
+  const coz = () => area('cozinha')!;
+  const faixa = (r: { z: number; d: number }) => [Math.round(r.z * 100), Math.round((r.z + r.d) * 100)];
+  const mod = (a: ReturnType<typeof coz>, id: string) => a.modulos!.find((m) => m.id === id)!;
+  const pec = (a: ReturnType<typeof coz>, id: string) => a.pecas.find((p) => p.id === id)!;
+  const conf = (a: ReturnType<typeof coz>, its: Item[]) => conflitos(a, caixasDe(a, montar(a, its, {})));
+
+  it('sem medida, nada muda', () => {
+    const p = planejar(coz(), [item({ nome: 'Geladeira' })]);
+    expect(p.ajustes).toEqual([]);
+    expect(p.area).toEqual(coz());
+  });
+
+  it('geladeira maior: o vão cresce, o gaveteiro encolhe, a pia não sai do lugar', () => {
+    const its = [item({ nome: 'Geladeira Frost Free', largura_cm: 80 })];
+    // Sem ajustar, batia no armário da cozinha.
+    expect(conf(coz(), its).length).toBeGreaterThan(0);
+    const p = planejar(coz(), its);
+    expect(p.ajustes).toEqual([
+      { nome: 'vão da geladeira', de_cm: 71, para_cm: 85 },
+      { nome: 'gaveteiro', de_cm: 62, para_cm: 48 },
+    ]);
+    expect(p.avisos).toEqual([]);
+    expect(conf(p.area, its)).toEqual([]);
+    expect(faixa(mod(p.area, 'pia').ret)).toEqual(faixa(mod(coz(), 'pia').ret));
+    expect(faixa(pec(p.area, 'cuba').ret)).toEqual(faixa(pec(coz(), 'cuba').ret));
+    // O tampo começa onde começa o armário do cooktop, que andou junto.
+    expect(pec(p.area, 'tampo').ret.z).toBeCloseTo(mod(p.area, 'panelas').ret.z, 5);
+    // O original não muda.
+    expect(faixa(mod(coz(), 'talheres').ret)).toEqual([202, 262]);
+  });
+
+  it('geladeira menor: o vão fecha e o gaveteiro ganha', () => {
+    const p = planejar(coz(), [item({ nome: 'Geladeira', largura_cm: 62 })]);
+    expect(p.ajustes).toEqual([
+      { nome: 'vão da geladeira', de_cm: 71, para_cm: 67 },
+      { nome: 'gaveteiro', de_cm: 62, para_cm: 66 },
+    ]);
+  });
+
+  it('não cabe nem ajustando: fica o projeto e o aviso diz quanto falta', () => {
+    const p = planejar(coz(), [item({ nome: 'Geladeira Side by Side', largura_cm: 100 })]);
+    expect(p.ajustes).toEqual([]);
+    expect(p.area).toEqual(coz());
+    expect(p.avisos).toHaveLength(1);
+    expect(p.avisos[0]).toMatchObject({ id: 'peca:cozinha:geladeira', tipo: 'planejado' });
+    expect(p.avisos[0].texto).toBe('Geladeira Side by Side (100 cm) não cabe nos planejados nem ajustando: faltam 2 cm (o gaveteiro ficaria com menos de 30 cm)');
+  });
+
+  it('cooktop e forno juntos dividem o que o gaveteiro tem', () => {
+    const p = planejar(coz(), [item({ id: 1, nome: 'Cooktop indução', largura_cm: 60 }), item({ id: 2, nome: 'Forno de embutir', largura_cm: 59.5 })]);
+    expect(p.ajustes.map((a) => [a.nome, a.para_cm])).toEqual([['torre do forno', 65], ['armário do cooktop', 70], ['gaveteiro', 51]]);
+    expect(p.avisos).toEqual([]);
+  });
+
+  it('eletro arrastado para fora do lugar não mexe nos planejados', () => {
+    const p = planejar(coz(), [item({ nome: 'Geladeira', largura_cm: 80 })], {
+      'peca:cozinha:geladeira': { chave: 'peca:cozinha:geladeira', area: 'cozinha', x: 1.5, z: 1.5, rot: 0 },
+    });
+    expect(p.ajustes).toEqual([]);
+  });
+
+  it('torre: forno e micro-ondas altos empurram o armário de cima, até 20 cm', () => {
+    const ok = planejar(coz(), [item({ id: 1, nome: 'Forno', largura_cm: 59, altura_cm: 60 }), item({ id: 2, nome: 'Micro-ondas', largura_cm: 50, altura_cm: 45 })]);
+    expect(pec(ok.area, 'microondas').y).toBeCloseTo(1.42, 5);
+    expect(ok.ajustes).toContainEqual({ nome: 'armário em cima da torre', de_cm: 44, para_cm: 39 });
+    expect(mod(ok.area, 'diversos').y + mod(ok.area, 'diversos').h).toBeCloseTo(2.3, 5); // o teto não sobe
+    const alto = planejar(coz(), [item({ id: 1, nome: 'Forno', altura_cm: 70 }), item({ id: 2, nome: 'Micro-ondas', altura_cm: 60 })]);
+    expect(alto.avisos.map((a) => a.texto)).toEqual(['Forno e Micro-ondas não cabem na torre: faltam 6 cm de altura']);
+  });
+
+  it('acompanha as medidas reais da cozinha (trena)', () => {
+    aplicarMedidas({ cozinha: { largura_cm: 245, fundo_cm: 360 } });
+    try {
+      const antes = coz();
+      const p = planejar(antes, [item({ nome: 'Geladeira', largura_cm: 80 })]);
+      // A pia fica onde está na planta esticada, e o vão é o que a geladeira pede.
+      expect(faixa(mod(p.area, 'pia').ret)).toEqual(faixa(mod(antes, 'pia').ret));
+      expect(p.ajustes[0]).toMatchObject({ nome: 'vão da geladeira', para_cm: 85 });
+      expect(p.avisos).toEqual([]);
+    } finally {
+      aplicarMedidas(null);
+    }
+  });
+
+  it('cômodo sem planejados em fileira: não mexe', () => {
+    const sala = area('sala')!;
+    expect(planejar(sala, [item({ nome: 'Sofá', largura_cm: 230 })]).area).toBe(sala);
   });
 });

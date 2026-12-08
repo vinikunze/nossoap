@@ -7,7 +7,7 @@
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
-  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, areaProvavel, NOME_PECA } from '../../shared/planta';
+  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, areaProvavel, planejar, chavePeca, NOME_PECA } from '../../shared/planta';
   import { orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from '../lib/estado.svelte';
   import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
@@ -97,7 +97,21 @@
     const maior = !!((largura && largura > larg + 1) || (profundidade && profundidade > fundo + 1));
     // Cômodo medido com a trena: a planta já está no tamanho de verdade.
     const medido = !!(a && (estado.medidas?.[a.id]?.largura_cm || estado.medidas?.[a.id]?.fundo_cm));
-    return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior, medido };
+    // Eletro que mora nos planejados (geladeira, forno, cooktop…): eles se
+    // ajustam. Diz o que muda, ou quanto falta se não couber nem assim.
+    let planejado: { cabe: boolean; texto: string } | null = null;
+    const naLinha = a?.linha?.colunas.some((col) => col.eletros?.includes(p.id)) || (a?.torre && [a.torre.forno, a.torre.micro].includes(p.id));
+    if (a && naLinha && (largura || altura)) {
+      const esteItem = { ...(base ?? {}), id: base?.id ?? -1, nome, largura_cm: cm(largura), altura_cm: cm(altura), profundidade_cm: cm(profundidade), guardar_em: null } as Item;
+      const outros = estado.itens.filter((i) => i.comodo_id === comodoId && i.id !== base?.id && pecaDoItem(a, i.nome) !== p);
+      const plan = planejar(a, [...outros, esteItem], estado.layout);
+      const meu = plan.avisos.find((x) => x.id === chavePeca(a.id, p));
+      if (meu) planejado = { cabe: false, texto: meu.texto.replace(/^.*?não (cabe|cabem)/, 'Não cabe') + '.' };
+      else if (plan.ajustes.length) {
+        planejado = { cabe: true, texto: 'Cabe: os planejados se ajustam (' + plan.ajustes.map((x) => `${x.nome} ${x.de_cm} → ${x.para_cm} cm`).join(', ') + ').' };
+      } else planejado = { cabe: true, texto: 'Cabe nos planejados como estão no projeto.' };
+    }
+    return { nome: (NOME_PECA[p.modelo] ?? 'móvel').toLowerCase(), larg, fundo, maior, medido, planejado };
   });
 
   // Armários, gavetas e bancadas do cômodo, e para onde o nome mandaria o item.
@@ -301,7 +315,9 @@
   {/if}
 
   <CampoMedidas bind:largura bind:altura bind:profundidade>
-    {#if espaco}
+    {#if espaco?.planejado}
+      <small class="espaco" class:maior={!espaco.planejado.cabe}>{espaco.planejado.texto}</small>
+    {:else if espaco}
       <small class="espaco" class:maior={espaco.maior}>
         {#if espaco.maior}
           Maior que o espaço desenhado para o {espaco.nome} ({espaco.larg} × {espaco.fundo} cm, largura × fundo). Vejam na maquete se bate em algo{espaco.medido ? '.' : '; a planta é aproximada, então meçam antes de comprar (ou ponham as medidas do cômodo em Ajustes).'}
