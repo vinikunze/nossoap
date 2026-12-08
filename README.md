@@ -202,6 +202,17 @@ MCP, registre também em `d1_migrations`.
   dezenas de usos na maquete. Quem chama é `estado.trocarMedidas`, e a
   maquete é remontada por `{#key estado.versaoPlanta}`. O servidor não
   estica nada; só aceita posição de móvel até 1,5× o desenho original.
+- **Planejados que se ajustam** (`planejar` em `shared/planta.ts`,
+  08/12/2026): a área com `linha` lista as colunas da parede em ordem, cada
+  uma achada por um módulo ou peça (`marca`), para seguir `aplicarMedidas`
+  sem número duplicado. As fronteiras entre colunas são o meio do vão entre
+  elas; colunas `fixa` (pia) não andam, e em cada trecho entre fixas a
+  coluna `flex` (gaveteiro) absorve a diferença até `min`. O resto anda por
+  um mapa linear por partes no eixo; eletro só é centralizado na coluna que
+  mudou (senão uma geladeira que já cabia andaria 1 cm). A `torre` faz o
+  mesmo na altura. Devolve uma cópia da área, nunca mexe em `AREAS`; a
+  maquete chama a cada montagem e o formulário chama com o item que está
+  sendo digitado. Sem `linha` nem `torre`, devolve a área como está.
 - **Presente recebido mora em `reservas`** (migração 0006): `recebido_em`,
   `agradecido_em` e `pelo_link` (0 = anotado pelo casal, com um código de
   desfazer que ninguém tem). Comprar com `presente_de` e desfazer devolvem o

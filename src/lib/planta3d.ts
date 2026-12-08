@@ -17,8 +17,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   AREAS, PAREDES, PORTAS, JANELAS, CIRCULACAO, LARGURA, FUNDO, miniaturaDo,
-  prenderNaArea, meio, montar, caixasDe, conflitos, NOME_PECA, vaiNoChao,
-  type Conflito, type Montagem,
+  prenderNaArea, meio, montar, caixasDe, conflitos, planejar, NOME_PECA, vaiNoChao,
+  type Conflito, type Montagem, type Planejado, type Ajuste,
   type Area, type AreaId, type Peca, type Ret, type Frente, type Porta, type Modulo, type Miniatura,
 } from '../../shared/planta';
 import type { Item, Layout } from '../../shared/tipos';
@@ -54,6 +54,8 @@ export interface Opcoes {
   aoAvisos?: (avisos: Conflito[]) => void;
   /** Fita métrica: quantos pontos já marcou e a distância (com 2 pontos). */
   aoMedir?: (m: Medicao) => void;
+  /** Os planejados que mudaram de tamanho para caber os eletros. */
+  aoAjustes?: (ajustes: Ajuste[]) => void;
   /** Passou a estar com zoom (ou deixou): no toque, os gestos mudam. */
   aoAproximar?: (perto: boolean) => void;
 }
@@ -777,7 +779,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   for (const p of PORTAS) if (noFoco(p.eixo === 'x', p.linha, p.de, p.ate)) porta(p);
 
   // Peças fixas (vêm com o apartamento).
-  for (const a of areasVisiveis) for (const p of a.pecas) if (p.fixa) mundo.add(construirPeca(p, mats));
+  // As de cômodo com planejados que se ajustam (cozinha) vão junto com a lista,
+  // porque o tampo, o rodapé e o nicho mudam de tamanho com os eletros.
+  for (const a of areasVisiveis) if (!a.linha && !a.torre) for (const p of a.pecas) if (p.fixa) mundo.add(construirPeca(p, mats));
 
   // ---------- fotos dos produtos ----------
   //
@@ -1013,9 +1017,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     arrasto = null;
     estados.clear();
     montagens.clear();
-    for (const a of areasVisiveis) {
-      const info = infos.find((i) => i.id === a.id);
+    planejados.clear();
+    for (const original of areasVisiveis) {
+      const info = infos.find((i) => i.id === original.id);
       if (!info) continue;
+      // Os planejados no tamanho dos eletros de vocês (sem ferir o projeto).
+      const plan = planejar(original, info.itens, layout);
+      planejados.set(original.id, plan);
+      const a = plan.area;
+      if (a.linha || a.torre) for (const p of a.pecas) if (p.fixa) lista.add(construirPeca(p, mats));
       // Onde fica cada coisa: a mesma conta que o "não cabe" usa.
       const mont = montar(a, info.itens, layout);
       montagens.set(a.id, mont);
@@ -1100,6 +1110,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   // ---------- não cabe: marca em vermelho no chão ----------
 
   const montagens = new Map<AreaId, Montagem>();
+  const planejados = new Map<AreaId, Planejado>();
   let avisos = new THREE.Group();
   const linhaAviso = new THREE.LineBasicMaterial({ color: 0xc0392b });
   const fundoAviso = new THREE.MeshBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.16, depthWrite: false });
@@ -1114,17 +1125,22 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     avisos.removeFromParent();
     avisos = new THREE.Group();
     const todos: Conflito[] = [];
+    const ajustes: Ajuste[] = [];
     for (const [id, mont] of montagens) {
-      const a = AREAS.find((x) => x.id === id)!;
+      const plan = planejados.get(id);
+      const a = plan?.area ?? AREAS.find((x) => x.id === id)!;
+      if (plan) ajustes.push(...plan.ajustes);
       let caixas = caixasDe(a, mont);
       if (arrasto?.moveu && arrasto.area.id === id) {
         const g = arrasto.g;
         const { w, d } = g.userData.pegada as { w: number; d: number };
         caixas = caixas.map((c) => (c.id === g.userData.chave ? { ...c, ret: { x: g.position.x - w / 2, z: g.position.z - d / 2, w, d } } : c));
       }
-      const achados = conflitos(a, caixas);
+      // Não coube nem ajustando os planejados: o aviso explica quanto falta.
+      const achados = [...(plan?.avisos ?? []), ...conflitos(a, caixas)];
       for (const c of achados) {
-        const cx = caixas.find((x) => x.id === c.id)!;
+        const cx = caixas.find((x) => x.id === c.id);
+        if (!cx) continue;
         const r = retangulo(cx.ret.w + 0.04, cx.ret.d + 0.04, linhaAviso);
         r.position.set(cx.ret.x + cx.ret.w / 2, 0.014, cx.ret.z + cx.ret.d / 2);
         avisos.add(r);
@@ -1138,10 +1154,11 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     }
     mundo.add(avisos);
     // Só avisa a tela quando muda (no arrasto, isto roda a cada movimento).
-    const chave = JSON.stringify(todos);
+    const chave = JSON.stringify([todos, ajustes]);
     if (chave !== ultimosAvisos) {
       ultimosAvisos = chave;
       opcoes.aoAvisos?.(todos);
+      opcoes.aoAjustes?.(ajustes);
     }
     pedirQuadro();
   }

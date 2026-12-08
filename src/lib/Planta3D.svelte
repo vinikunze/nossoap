@@ -4,7 +4,7 @@
   // móvel sólido na hora.
   import { onMount } from 'svelte';
   import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler } from '@lucide/svelte';
-  import type { AreaId, Conflito } from '../../shared/planta';
+  import type { AreaId, Conflito, Ajuste } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
@@ -99,6 +99,7 @@
 
   // "Não cabe": o que a maquete achou (só os do cômodo, fora da vista geral).
   let avisos = $state<Conflito[]>([]);
+  let ajustes = $state<Ajuste[]>([]);
   const avisosDoEscolhido = $derived(escolhido ? avisos.filter((a) => a.id === escolhido!.chave) : []);
 
   function temWebGL(): boolean {
@@ -133,6 +134,7 @@
           aoVoltarMovel: (chave) => estado.voltarMovel(chave),
           aoSelecionar: (m) => (escolhido = m),
           aoAvisos: (a) => (avisos = a),
+          aoAjustes: (a) => (ajustes = a),
           aoMedir: (m) => (medicao = m),
           aoAproximar: (v) => (perto = v),
         });
@@ -225,6 +227,17 @@
           ? 'Usando as medidas que vocês tiraram do cômodo.'
           : 'A planta é aproximada: na dúvida, meçam (dá para pôr as medidas reais em Ajustes).'}
       </small>
+    </section>
+  {/if}
+  {#if ajustes.length && situacao === 'pronta'}
+    <section class="ajustes3d" aria-live="polite">
+      <h3><Ruler size={16} /> Planejados ajustados aos eletros de vocês</h3>
+      <ul>
+        {#each ajustes as a (a.nome)}
+          <li><span>{a.nome[0].toUpperCase() + a.nome.slice(1)}</span> <span class="num">{a.de_cm} → {a.para_cm} cm</span></li>
+        {/each}
+      </ul>
+      <small>As paredes, a ordem dos móveis e a pia ficam como no projeto. Levem estas medidas para o marceneiro conferir.</small>
     </section>
   {/if}
   {#if provador.length && situacao === 'pronta'}
@@ -421,6 +434,11 @@
   /* Avisos de espaço e provador, embaixo da maquete. */
   .avisos3d, .provador3d { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
   .avisos3d { background: var(--vermelho-suave); }
+  .ajustes3d { border-top: 1px solid var(--borda); background: var(--dourado-suave); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
+  .ajustes3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
+  .ajustes3d ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--fs-200); }
+  .ajustes3d li { display: flex; justify-content: space-between; gap: var(--esp-3); }
+  .ajustes3d small { font-size: var(--fs-100); color: var(--texto-2); }
   .avisos3d h3, .provador3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
   .avisos3d h3 { color: var(--vermelho); }
   .provador3d h3 { color: var(--marinho-forte); }
