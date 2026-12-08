@@ -9,7 +9,7 @@
   import { area, type Area, type AreaId, type Frente, type Ret, type TipoModulo } from '../../shared/planta';
   import {
     comecarProjeto, editar, apagar, girar, duplicar, adicionar, porNoLugar, medidasDe, andar as andarColuna,
-    ehPeca, pecasTiradas, porDeVolta, MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
+    ehPeca, pecasTiradas, porDeVolta, formarQuina, separarQuina, MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
   } from '../../shared/projeto';
   import { estado } from './estado.svelte';
   import type { ModuloEscolhido, Planta } from './planta3d';
@@ -52,8 +52,21 @@
   }
 
   /** A maquete soltou a coluna arrastada num lugar novo. */
+  // Se encostou num vizinho da outra parede, na quina, os dois viram um
+  // armário de quina (formarQuina) e ele fica escolhido.
   export function mover(ids: string[], frente: Frente, ret: Ret) {
-    mudar((a, p) => porNoLugar(a, p, ids, frente, ret), ids.includes(id) ? id : ids[0]);
+    let escolher = ids.includes(id) ? id : ids[0];
+    let formou = false;
+    mudar((a, p) => {
+      const q = formarQuina(a, porNoLugar(a, p, ids, frente, ret), ids);
+      if (q.id) {
+        escolher = q.id;
+        formou = true;
+      }
+      return q.projeto;
+    }, () => escolher).then(() => {
+      if (formou) estado.avisar('Os dois viraram um armário de quina. Dá para separar de novo.');
+    });
   }
 
   function voltarAoOriginal() {
@@ -126,6 +139,8 @@
     { id: 'aberto', nome: 'Aberto' },
   ];
   const coluna = $derived(escolhido?.pilha.length ?? 0);
+  // Armário de quina: a medida é de dois braços, não se gira nem se arrasta.
+  const quina = $derived(!!m?.quina);
 </script>
 
 <section class="editor" aria-label="Planejados de {nomeComodo}">
@@ -147,7 +162,11 @@
       </label>
     {/if}
 
-    {#if m.tipo !== 'superficie' && !fixa}
+    {#if quina}
+      <p class="nota">Armário de quina: {m.y >= 1.2 ? 'porta na diagonal' : 'porta em L, dobrando a quina'}. Para mexer na largura ou mudar de lugar, separem de novo.</p>
+    {/if}
+
+    {#if m.tipo !== 'superficie' && !fixa && !quina}
       <div class="segmento" role="group" aria-label="Tipo">
         {#each TIPOS as t (t.id)}
           <button aria-pressed={m.tipo === t.id} onclick={() => m.tipo !== t.id && mexer({ tipo: t.id })}>{t.nome}</button>
@@ -156,8 +175,10 @@
     {/if}
 
     <div class="medidas">
-      <label class="campo"><span>Largura</span><input type="number" inputmode="numeric" bind:value={campos.largura} onchange={() => numero('largura')} /><i>cm</i></label>
-      <label class="campo"><span>Profundidade</span><input type="number" inputmode="numeric" bind:value={campos.profundidade} onchange={() => numero('profundidade')} /><i>cm</i></label>
+      {#if !quina}
+        <label class="campo"><span>Largura</span><input type="number" inputmode="numeric" bind:value={campos.largura} onchange={() => numero('largura')} /><i>cm</i></label>
+        <label class="campo"><span>Profundidade</span><input type="number" inputmode="numeric" bind:value={campos.profundidade} onchange={() => numero('profundidade')} /><i>cm</i></label>
+      {/if}
       {#if m.tipo !== 'superficie'}
         <label class="campo"><span>Altura</span><input type="number" inputmode="numeric" bind:value={campos.altura} onchange={() => numero('altura')} /><i>cm</i></label>
       {/if}
@@ -168,7 +189,7 @@
     </div>
 
     <div class="opcoes" hidden={fixa}>
-      {#if m.tipo === 'porta'}
+      {#if m.tipo === 'porta' && !quina}
         <div class="segmento pequeno" role="group" aria-label="Lado da dobradiça">
           <button aria-pressed={m.dobradica !== 'dir'} onclick={() => m.dobradica === 'dir' && mexer({ dobradica: 'esq' })}>Abre pela esquerda</button>
           <button aria-pressed={m.dobradica === 'dir'} onclick={() => m.dobradica !== 'dir' && mexer({ dobradica: 'dir' })}>pela direita</button>
@@ -180,6 +201,10 @@
     </div>
 
     <div class="acoes">
+      {#if quina}
+        <button onclick={() => mudar((_, p) => separarQuina(p, id), id)}>Separar a quina</button>
+        <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><Trash2 size={16} /> Apagar</button>
+      {:else}
       <button onclick={() => andar(-1)} aria-label="Andar 5 cm para a esquerda"><ArrowLeft size={16} /> 5 cm</button>
       <button onclick={() => andar(1)} aria-label="Andar 5 cm para a direita">5 cm <ArrowRight size={16} /></button>
       <button onclick={() => mudar((a, p) => girar(a, p, id), id)}><RotateCw size={16} /> Girar</button>
@@ -189,8 +214,9 @@
         <button onclick={copiar}><Copy size={16} /> Duplicar</button>
         <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><Trash2 size={16} /> Apagar</button>
       {/if}
+      {/if}
     </div>
-    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho. O que está dentro (forno na torre, cooktop no tampo) vai junto.</small>
+    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho; se bater em outro armário, escorrega para o vão livre ao lado; na quina, encostado no vizinho da outra parede, os dois viram um armário de quina. O que está dentro (forno na torre, cooktop no tampo) vai junto.</small>
   {:else}
     <h3>Planejados {nomeComodo.startsWith('cozinha') ? 'da' : 'de'} {nomeComodo}</h3>
     <p>Toquem num armário ou numa peça da maquete (tampo, torre do forno, rodapé, cuba) para mudar medida ou lugar. Para um armário novo:</p>

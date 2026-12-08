@@ -414,6 +414,47 @@ armário, adicionar alguma coisinha, um armário novo, de um jeito simples."
 - **Limite**: armário novo não tem divisões nomeadas como os originais: para
   guardar coisas nele, usem o "Onde guardar" do item.
 
+## Armários, móveis e eletros que se ajeitam sozinhos (pedido do Vini, 08/12/2026)
+
+"Conforme eu for colocando os armários, eu queria que eles se ajustassem
+automaticamente. Na quina da cozinha, em vez de um entrar para dentro do
+outro, eles se ajustam e formam um armário de quina."
+
+- **Armário não entra em armário**: arrastando nos Planejados, o armário
+  que bate em outro na mesma parede (ou num eletro: geladeira, fogão,
+  máquina) escorrega para o vão livre mais perto. Se o vão é menor que ele,
+  mas tem pelo menos 20 cm, ele encolhe para caber. Sem vão nenhum, fica
+  onde foi solto e o aviso vermelho aparece. O que está dentro da coluna
+  (forno na torre, cooktop no tampo) não conta como obstáculo: vai junto.
+- **Armário de quina**: soltar um armário encostado no da outra parede, na
+  quina, junta os dois num **armário de quina**. Vale para os de baixo e
+  para os aéreos, quando os dois têm porta ou são abertos (gaveteiro não
+  vira quina) e estão na mesma altura.
+  - **Embaixo**: corpo em L, tampo de pedra em L e **duas portas**, uma em
+    cada braço, presas na ponta de fora e abrindo para o cômodo, com o vão
+    no canto (como o armário de quina de verdade).
+  - **Em cima (aéreo)**: corpo de cinco lados e **uma porta na diagonal**,
+    com prateleira de cinco lados.
+  - Cada braço vai até 30 cm além da profundidade do outro armário. O que
+    sobra de cada um continua como armário reto ao lado; sobra de menos de
+    20 cm entra na quina. Nada cresce além do que os dois já ocupavam.
+  - No painel: nome, altura, altura do chão, prateleiras e tampo. Largura,
+    profundidade, girar, andar 5 cm e arrastar **não** valem para a quina;
+    o botão **Separar a quina** volta a dois armários retos, um em cada
+    parede, para mexer neles.
+- **Móveis e eletros no Arrumar**: arrastado a menos de 25 cm de uma
+  parede, o móvel encosta nela. Sofá, cama, criado, cômoda, rack,
+  escrivaninha, geladeira, máquina e os itens com foto que ficam de pé no
+  chão também **viram de costas para a parede** sozinhos. Mesa, cadeiras,
+  mesa de centro e tapete não procuram parede. Nenhum móvel entra em outro:
+  escorrega ao longo da parede até o vão livre mais perto (ou, sem parede,
+  para o lugar livre mais perto). Tapete passa por baixo de tudo; cadeiras
+  e mesa, cama e criado, cadeira e escrivaninha podem se juntar. O botão
+  **Girar** continua para quem quiser outra posição.
+- **Limites**: a quina só se forma entre dois armários de uma coluna só
+  (sem nada empilhado) e no canto de duas paredes do cômodo; não há quina
+  em ilha. O móvel não desvia da porta (só avisa, como antes).
+
 ## Passeio em 1ª pessoa (pedido do Vini, 08/12/2026)
 
 "Um modo de visualização em 1ª pessoa, como o Google Street View, para
@@ -426,9 +467,14 @@ andar dentro do ap."
   para dentro. Na cozinha e na lavanderia, 1,5 m na frente da parede dos
   armários, de frente para eles. Na maquete geral, começa na entrada.
 - **Andar**: tocar no chão anda até lá, devagar, como no Street View.
-  Tocar numa parede anda até perto dela. Ninguém atravessa parede: o
-  caminho para antes. No computador, setas ou WASD também andam,
-  deslizando pela parede quando batem nela.
+  Tocar numa parede anda até perto dela. Ninguém atravessa parede nem
+  móvel (armário de baixo, torre, sofá, mesa, cama, eletro, vaso, tanque;
+  tapete, aéreo e cortina não barram). Se o caminho reto está fechado, ou o
+  lugar tocado fica em outro cômodo, ele **acha o caminho pelas portas e
+  contorna os móveis**, virando o rosto para onde anda (grade de 10 cm e
+  A*, cortando os cantos). Tocou num lugar ocupado: vai até o ponto livre
+  mais perto. No computador, setas ou WASD também andam, deslizando pela
+  parede ou pelo móvel quando batem nele.
 - **Olhar**: arrastar para os lados e para cima ou para baixo. Dois dedos
   (ou a rodinha) aproximam e afastam.
 - **Abrir**: tocar num armário mostra o que vai dentro dele, como na
@@ -438,8 +484,9 @@ andar dentro do ap."
   onde vocês estão.
 - No celular em pé, o ângulo de visão é mais aberto (85° na vertical),
   senão só caberiam dois armários na tela.
-- **Limites**: dá para atravessar móveis soltos (sofá, mesa); só as paredes
-  seguram. Sem portas de verdade: o vão da porta é aberto.
+- **Limites**: sem portas de verdade: o vão da porta é aberto. Tocar num
+  móvel abre o item em vez de andar até ele (para ir até lá, toquem no chão
+  do lado).
 
 ## Conta e instalação
 

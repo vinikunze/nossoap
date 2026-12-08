@@ -161,6 +161,28 @@ MCP, registre também em `d1_migrations`.
   centralizada e eu não consigo mudar"): com zoom, `ajustarToque` também
   troca `mouseButtons`: o botão esquerdo anda (`MOUSE.PAN`) e o direito gira.
   De longe, esquerdo gira e direito anda, e a dica diz isso.
+- **Armário de quina** (`shared/projeto.ts`, `formarQuina`): o módulo
+  guarda `quina: {cx, cz, tx, tz}`, com a pegada sendo a caixa em volta do
+  L. Tudo que conta chão (`pegadas`, em `shared/planta.ts`) usa os dois
+  braços, não a caixa: o aviso de sobreposição e o encaixe enxergam o vão
+  livre no canto de dentro. Na maquete, o grupo da quina **não gira**
+  (desenha no eixo da planta, `armarioDeQuina`); o corpo em L ou de cinco
+  lados é um `ExtrudeGeometry` deitado. Quina não se arrasta: separa.
+- **Encaixar com obstáculos** (`encaixar`, `vaoLivre`): os outros armários
+  e os eletros (passados pela maquete, sem o que está dentro da própria
+  coluna) viram intervalos na parede; o armário vai para o vão livre mais
+  perto, ou encolhe até 20 cm. A conta é 1D, ao longo da parede, porque o
+  armário encostado só anda nela.
+- **Móveis no Arrumar** (`ajeitarMovel`, em `shared/planta.ts`): ímã de
+  25 cm, giro para ficar de costas para a parede (só para quem tem costas)
+  e saída de sobreposição: primeiro ao longo da parede das costas, depois
+  em anéis de 5 cm até 1,5 m. Durante o arrasto a maquete gira o grupo do
+  móvel a partir do giro em que começou (`giro0`), e grava o `rot` novo.
+- **Caminho do passeio** (`caminho` em `planta3d.ts`): grade de 10 cm do
+  apartamento, A* com diagonais (sem cortar quina de parede) e corte de
+  cantos por linha de visão. Os obstáculos vêm de `caixasDe` de cada
+  cômodo, os mesmos do "não cabe", guardados por `geracao`. No dev, o
+  `elemento.__andar(x, z)` anda pelo caminho, para os testes.
 - **Barra por cima da maquete não esconde nada** (`reservarTopo`): nos modos
   Medir, Planejados e Arrumar, a barra de cima cobria o alto dos armários. A
   câmera ganha um `setViewOffset` que desce a imagem metade da altura da

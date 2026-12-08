@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AREAS, area, planejar, distribuir, type Area } from '../shared/planta';
 import {
   comProjeto, comecarProjeto, medidasDe, editar, pilha, encaixar, porNoLugar, girar, adicionar, duplicar, apagar,
-  interior, validarProjeto, sobrepostos, pecasComoModulos, pecasTiradas, porDeVolta, andar,
+  interior, validarProjeto, sobrepostos, pecasComoModulos, pecasTiradas, porDeVolta, andar, vaoLivre, formarQuina, separarQuina,
 } from '../shared/projeto';
 import type { Item } from '../shared/tipos';
 
@@ -133,7 +133,9 @@ describe('planejados desenhados por vocês', () => {
     const potes = p.modulos.find((x) => x.id === 'potes')!;
     expect(novo.nome).toBe('Armário de potes e temperos 2');
     expect(novo.frente).toBe('x+');
-    expect(Math.abs(novo.ret.z - potes.ret.z)).toBeCloseTo(potes.ret.d, 3);
+    expect(medidasDe(novo).largura).toBe(medidasDe(potes).largura);
+    // Ao lado caía em cima do armário de louças: escorregou para um vão livre.
+    expect(sobrepostos(comProjeto(cozinha, projeto)).filter((x) => x.id === `modulo:${id}`)).toEqual([]);
   });
 
   it('apagar o armário padrão: os itens sem lugar viram pacotinhos, nada quebra', () => {
@@ -158,12 +160,17 @@ describe('planejados desenhados por vocês', () => {
     expect(s.every((x) => x.id === 'modulo:panelas')).toBe(true);
   });
 
-  it('armário novo de baixo debaixo do tampo da obra avisa do tampo', () => {
+  it('armário novo de baixo solto na fileira escorrega para fora do tampo da obra', () => {
     let { projeto, id } = adicionar(cozinha, comecarProjeto(cozinha), 'baixo', 1);
-    const e = encaixar(cozinha, projeto.modulos, [id], 0.3, 2.2);
+    const e = encaixar(cozinha, [...projeto.modulos, ...pecasComoModulos(cozinha)], [id], 0.3, 2.2);
     projeto = porNoLugar(cozinha, projeto, [id], e.frente, e.ret);
     const textos = sobrepostos(comProjeto(cozinha, projeto)).map((x) => x.texto).join(' / ');
-    expect(textos).toMatch(/Armário de baixo invade o tampo/);
+    expect(textos).not.toMatch(/Armário de baixo invade/);
+  });
+
+  it('largura aumentada à mão continua avisando (quem ajusta é o arrasto)', () => {
+    const a = comProjeto(cozinha, editar(cozinha, comecarProjeto(cozinha), 'panelas', { largura: 70 }));
+    expect(sobrepostos(a).length).toBeGreaterThan(0);
   });
 
   it('confere o que chega do aparelho', () => {
@@ -253,5 +260,95 @@ describe('peças da obra no editor (tampo, torre, rodapé, cuba)', () => {
     const ruim = JSON.parse(JSON.stringify({ cozinha: p }));
     ruim.cozinha.pecas.tampo.frente = 'cima';
     expect(validarProjeto(ruim).cozinha!.pecas.tampo.frente).toBeUndefined();
+  });
+});
+
+describe('armários que se ajustam e armário de quina', () => {
+  const { x0, x1, z0, z1 } = interior(cozinha);
+  const vazio = () => ({ modulos: [], pecas: {} });
+
+  it('vão livre: escorrega para o mais perto, ou encolhe', () => {
+    expect(vaoLivre([[0, 1]], 0, 3, 2, 0.5)).toBeNull(); // já está livre
+    expect(vaoLivre([[0, 1], [1.6, 3]], 0, 3, 0.8, 0.5)).toEqual({ ini: 1, tam: 0.5 });
+    // Não cabe em vão nenhum: encolhe para o vão do lado.
+    expect(vaoLivre([[0, 1], [1.4, 3]], 0, 3, 0.9, 0.6)).toEqual({ ini: 1, tam: expect.closeTo(0.4, 5) });
+    // Vão menor que 20 cm: fica onde soltaram.
+    expect(vaoLivre([[0, 1], [1.1, 3]], 0, 3, 0.9, 0.6)).toBeNull();
+  });
+
+  it('armário solto em cima de outro escorrega para o lado, sem entrar nele', () => {
+    let { projeto, id: a } = adicionar(cozinha, vazio(), 'baixo', 1);
+    let e = encaixar(cozinha, projeto.modulos, [a], x1 - 0.3, z0 + 1.0);
+    projeto = porNoLugar(cozinha, projeto, [a], e.frente, e.ret);
+    const r2 = adicionar(cozinha, projeto, 'baixo', 50);
+    e = encaixar(cozinha, r2.projeto.modulos, [r2.id], x1 - 0.3, z0 + 1.1);
+    expect(e.frente).toBe('x-');
+    const p = porNoLugar(cozinha, r2.projeto, [r2.id], e.frente, e.ret);
+    expect(sobrepostos(comProjeto(cozinha, p))).toEqual([]);
+    // Encostado no primeiro (de um lado ou do outro).
+    const r = p.modulos.find((m) => m.id === r2.id)!.ret, r1 = p.modulos.find((m) => m.id === a)!.ret;
+    expect(Math.min(Math.abs(r.z - (r1.z + r1.d)), Math.abs(r.z + r.d - r1.z))).toBeLessThan(0.005);
+  });
+
+  it('a geladeira também segura: o armário não entra no vão dela', () => {
+    const { projeto, id } = adicionar(cozinha, vazio(), 'baixo', 1);
+    const gel = cozinha.pecas.find((x) => x.id === 'geladeira')!;
+    const e = encaixar(cozinha, projeto.modulos, [id], x0 + 0.3, gel.ret.z + gel.ret.d / 2, [{ ret: gel.ret, y: 0, h: gel.h }]);
+    expect(e.ret.z).toBeGreaterThanOrEqual(gel.ret.z + gel.ret.d - 0.005);
+  });
+
+  function duasNaQuina(modelo: 'baixo' | 'aereo') {
+    let { projeto, id: a } = adicionar(cozinha, vazio(), modelo, 1);
+    // O primeiro na parede da lateral, até a quina.
+    let e = encaixar(cozinha, projeto.modulos, [a], x1 - (modelo === 'baixo' ? 0.29 : 0.175), z1 - (modelo === 'baixo' ? 0.32 : 0.42));
+    expect(e.frente).toBe('x-');
+    expect(e.ret.z + e.ret.d).toBeCloseTo(z1, 3);
+    projeto = porNoLugar(cozinha, projeto, [a], e.frente, e.ret);
+    const r2 = adicionar(cozinha, projeto, modelo, 50);
+    // Solto em cima do primeiro, encostado na parede do fundo.
+    e = encaixar(cozinha, r2.projeto.modulos, [r2.id], x1 - 0.6, z1 - (modelo === 'baixo' ? 0.29 : 0.17));
+    projeto = porNoLugar(cozinha, r2.projeto, [r2.id], e.frente, e.ret);
+    return { projeto, a, b: r2.id, e };
+  }
+
+  it('dois armários na quina viram um armário de quina em L', () => {
+    const { projeto, a, b, e } = duasNaQuina('baixo');
+    expect(e.frente).toBe('z-');
+    // O segundo escorregou até a frente do primeiro.
+    expect(e.ret.x + e.ret.w).toBeCloseTo(x1 - 0.58, 3);
+    const { projeto: q, id } = formarQuina(cozinha, projeto, [b]);
+    const quina = q.modulos.find((m) => m.id === id)!;
+    expect(quina.quina).toEqual({ cx: 1, cz: 1, tx: 0.58, tz: 0.58 });
+    expect(quina.nome).toBe('Armário de quina');
+    // O primeiro (60 cm) entrou inteiro na quina e empresta o id; o segundo sobrou com 30 cm.
+    expect(id).toBe(a);
+    expect(q.modulos).toHaveLength(2);
+    const sobra = q.modulos.find((m) => m.id === b)!;
+    expect(medidasDe(sobra).largura).toBe(30);
+    expect(quina.ret.w).toBeCloseTo(0.88, 3);
+    expect(sobrepostos(comProjeto(cozinha, q))).toEqual([]);
+    expect(validarProjeto(JSON.parse(JSON.stringify({ cozinha: q }))).cozinha!.modulos.find((m) => m.id === id)!.quina).toEqual(quina.quina);
+  });
+
+  it('em cima vira aéreo de quina; separar volta a dois retos', () => {
+    const { projeto, b } = duasNaQuina('aereo');
+    const { projeto: q, id } = formarQuina(cozinha, projeto, [b]);
+    const quina = q.modulos.find((m) => m.id === id)!;
+    expect(quina.nome).toBe('Aéreo de quina');
+    expect(quina.y).toBe(1.5);
+    const s = separarQuina(q, id!);
+    expect(s.modulos.some((m) => m.quina)).toBe(false);
+    expect(s.modulos.map((m) => m.frente).sort()).toEqual(expect.arrayContaining(['x-', 'z-']));
+    expect(sobrepostos(comProjeto(cozinha, s))).toEqual([]);
+  });
+
+  it('não forma quina com armário que não está encostado', () => {
+    let { projeto, id: a } = adicionar(cozinha, vazio(), 'baixo', 1);
+    let e = encaixar(cozinha, projeto.modulos, [a], x1 - 0.2, z1 - 0.3);
+    projeto = porNoLugar(cozinha, projeto, [a], e.frente, e.ret);
+    const r2 = adicionar(cozinha, projeto, 'baixo', 50);
+    e = encaixar(cozinha, r2.projeto.modulos, [r2.id], x1 - 1.6, z1 - 0.2);
+    projeto = porNoLugar(cozinha, r2.projeto, [r2.id], e.frente, e.ret);
+    expect(formarQuina(cozinha, projeto, [r2.id]).id).toBeNull();
   });
 });
