@@ -65,22 +65,34 @@
   const toque = matchMedia('(pointer: coarse)').matches;
   // Com zoom, um dedo anda e dois giram (ver ajustarToque em planta3d.ts).
   let perto = $state(false);
+  // A barra de cima (Medir, Planejados, Arrumar) fica por cima da maquete: a
+  // vista se enquadra embaixo dela (8 px da margem + 8 de folga).
+  let alturaBarra = $state(0);
+  $effect(() => {
+    planta?.reservarTopo(medindo || editando || arrumando ? alturaBarra + 16 : 0);
+  });
+  // Arrastar o chão: o que faz, conforme o zoom e o aparelho.
+  const arrastarChao = $derived(
+    perto ? (toque ? 'andar' : 'andar · botão direito gira') : toque ? 'girar' : 'girar · botão direito anda',
+  );
   const dica = $derived(
     medindo
-      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para ${toque && perto ? 'andar' : 'girar'}`
+      ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para ${arrastarChao}`
       : editando
-      ? `Arraste um armário até a parede: ele encosta e emenda no vizinho · arraste o chão para ${toque && perto ? 'andar' : 'girar'}`
+      ? `Arraste um armário até a parede: ele encosta e emenda no vizinho · arraste o chão para ${arrastarChao}`
       : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
-        : `Arraste um móvel para mudar de lugar · arraste o chão para ${toque && perto ? 'andar' : 'girar'}`
+        : `Arraste um móvel para mudar de lugar · arraste o chão para ${arrastarChao}`
       : (toque ? 'Toque' : 'Clique') +
       (modo === 'geral' ? ' num cômodo para entrar' : ' num armário, gaveta ou móvel para abrir') +
       (toque
         ? perto
           ? ' · um dedo anda · dois dedos giram e afastam'
           : ' · arraste de lado para girar · dois dedos aproximam e passeiam'
-        : ' · arraste para girar · Ctrl + rodinha aproxima onde está o mouse · botão direito passeia'),
+        : perto
+          ? ' · arraste para andar · botão direito gira · Ctrl + rodinha aproxima'
+          : ' · arraste para girar · botão direito anda · Ctrl + rodinha aproxima onde está o mouse'),
   );
 
   /** O item como a maquete deve mostrar: com a opção que está sendo provada no lugar dele. */
@@ -193,7 +205,7 @@
     <button class="sair3d" onclick={() => planta?.fecharModulo()}><X size={16} /> Fechar {moduloAberto.nome.toLowerCase()}</button>
   {/if}
   {#if medindo}
-    <div class="arrumar3d" role="group" aria-label="Fita métrica" aria-live="polite">
+    <div class="arrumar3d" role="group" aria-label="Fita métrica" bind:offsetHeight={alturaBarra} aria-live="polite">
       {#if medicao.cm !== null}
         <strong class="num">{emMetros(medicao.cm)}</strong>
         <span>Toque de novo para outra medida</span>
@@ -203,7 +215,7 @@
       <button class="pronto" onclick={alternarMedir}><Check size={16} /> Pronto</button>
     </div>
   {:else if editando}
-    <div class="arrumar3d" role="group" aria-label="Editar os planejados">
+    <div class="arrumar3d" role="group" aria-label="Editar os planejados" bind:offsetHeight={alturaBarra}>
       {#if moduloEscolhido}
         <strong title={moduloEscolhido.modulo.nome}>{moduloEscolhido.modulo.nome}</strong>
         <span class="so-largo">arraste para mudar de lugar</span>
@@ -213,7 +225,7 @@
       <button class="pronto" onclick={alternarEditar}><Check size={16} /> Pronto</button>
     </div>
   {:else if arrumando}
-    <div class="arrumar3d" role="group" aria-label="Arrumar os móveis">
+    <div class="arrumar3d" role="group" aria-label="Arrumar os móveis" bind:offsetHeight={alturaBarra}>
       {#if escolhido}
         <strong title={escolhido.nome}>{escolhido.nome}</strong>
         {#if avisosDoEscolhido.length}

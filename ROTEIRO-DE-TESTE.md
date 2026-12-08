@@ -24,6 +24,9 @@ Na tela inicial, com a maquete à vista:
       cima/baixo **anda** pela maquete, sem voltar para o meio. **Dois dedos**
       giram. A dica embaixo da maquete diz "um dedo anda".
 - [ ] Pinça fechando até a vista de longe: um dedo de lado volta a girar.
+- [ ] **No computador**, depois do zoom (+ ou Ctrl + rodinha): arrastar com
+      o botão esquerdo **anda** pela maquete; o direito gira. Em **Arrumar**,
+      a barra de cima não esconde o alto dos armários.
 - [ ] Pinça com um dedo em cima do **nome de um cômodo**: dá zoom do mesmo jeito.
 - [ ] Botão ↺: volta para a vista inicial.
 - [ ] Repitam dentro de um cômodo (toquem num cômodo para entrar).

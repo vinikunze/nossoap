@@ -119,6 +119,8 @@ export interface Planta {
   voltarEscolhido(): void;
   /** fator < 1 aproxima, > 1 afasta. */
   aproximar(fator: number): void;
+  /** Altura (px) de uma barra por cima da maquete: a vista se enquadra embaixo dela. 0 tira. */
+  reservarTopo(px: number): void;
   /** Volta para a vista inicial. */
   recentrar(): void;
   /** Fecha o armário ou gaveta aberto. */
@@ -1503,6 +1505,13 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     controles.touches = perto
       ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
       : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    // No mouse, o mesmo: com zoom, arrastar anda e o botão direito gira.
+    // Antes só o toque mudava, e no computador a maquete continuava girando
+    // em volta do centro (Vini, 08/12/2026: "a câmera fica sempre
+    // centralizada e eu não consigo mudar").
+    controles.mouseButtons = perto
+      ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     tela.style.touchAction = perto ? 'none' : 'pan-y';
     opcoes.aoAproximar?.(perto);
   }
@@ -1542,8 +1551,24 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
 
   /** Menor distância em que a caixa inteira cabe na tela, com margem. */
+  // Barra por cima da maquete (Arrumar, Planejados, Medir): a vista desce
+  // metade da altura dela e se enquadra no que sobra embaixo, em vez de
+  // esconder o alto dos armários atrás da barra. O raio do toque usa a mesma
+  // projeção, então tocar continua acertando o que se vê.
+  let topo = 0;
+  function aplicarTopo() {
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (topo > 0 && w && h) camera.setViewOffset(w, h, 0, -topo / 2, w, h);
+    else camera.clearViewOffset();
+  }
+
   function distanciaIdeal(): number {
     const margem = geral ? 0.94 : 0.86;
+    // Em y, a faixa visível é a de baixo da barra: centro em -topo/h.
+    const fracao = Math.min(topo / (host.clientHeight || 1), 0.5);
+    const meioY = -fracao;
+    const metadeY = (1 - fracao) * margem;
     const salvo = camera.position.clone();
     const p = new THREE.Vector3();
     let perto = 0.5, longe = 120;
@@ -1552,7 +1577,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       posicionar(meio);
       const cabe = cantos.every((c) => {
         p.copy(c).project(camera);
-        return Math.abs(p.x) <= margem && Math.abs(p.y) <= margem && p.z < 1;
+        return Math.abs(p.x) <= margem && Math.abs(p.y - meioY) <= metadeY && p.z < 1;
       });
       if (cabe) longe = meio;
       else perto = meio;
@@ -1583,6 +1608,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
+    aplicarTopo();
     camera.updateProjectionMatrix();
     if (passeio) {
       pedirQuadro();
@@ -2552,6 +2578,12 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     },
     voltarEscolhido() {
       if (escolhido && layout[escolhido]) opcoes.aoVoltarMovel?.(escolhido);
+    },
+    reservarTopo(px) {
+      const novo = passeio ? 0 : Math.max(0, Math.round(px));
+      if (novo === topo) return;
+      topo = novo;
+      ajustarTamanho();
     },
     aproximar(fator) {
       const v = camera.position.clone().sub(controles.target);
