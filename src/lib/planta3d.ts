@@ -2280,7 +2280,8 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   /** Metade da largura de uma pessoa: o quanto se chega perto da parede. */
   const CORPO = 0.22;
   const eu = { x: 0, z: 0, yaw: 0, pitch: -0.12 };
-  let caminhada: { x0: number; z0: number; x1: number; z1: number; t0: number; dur: number } | null = null;
+  /** A caminhada tocada: pontos do caminho (desviando de móvel e passando pelas portas). */
+  let caminhada: { pts: [number, number][]; t0: number; dur: number; virar: boolean } | null = null;
   const teclas = new Set<string>();
   let ultimoPasso = 0;
   let lugarAtual: AreaId | null | undefined;
@@ -2309,24 +2310,157 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     return Math.hypot(px - (x1 + t * vx), pz - (z1 + t * vz));
   }
 
-  /** Dá para ficar de pé aqui: dentro do apartamento e longe das paredes. */
-  function livre(x: number, z: number): boolean {
-    const c = CIRCULACAO;
-    const dentro = areaEm(x, z) !== null || (x >= c.x && x <= c.x + c.w && z >= c.z && z <= c.z + c.d);
-    return dentro && PAREDES.every((p) => distSegmento(x, z, p) > CORPO + ESPESSURA / 2);
+  /** Perto de móvel e armário se chega mais do que de parede (dá para encostar na bancada). */
+  const CORPO_MOVEL = 0.16;
+  // O que está no chão e se atravessaria andando: armários de baixo, torres,
+  // móveis, eletros, vaso, tanque. Fica de fora o que é alto (aéreo, TV na
+  // parede), o que é baixo (tapete) e o que não barra (cortina, box).
+  let cacheCaminho: { geracao: number; rets: Ret[] } | null = null;
+  function noCaminho(): Ret[] {
+    if (cacheCaminho?.geracao === geracao) return cacheCaminho.rets;
+    const rets: Ret[] = [];
+    for (const [id, mont] of montagens) {
+      const a = planejados.get(id)?.area ?? AREAS.find((x) => x.id === id)!;
+      for (const c of caixasDe(a, mont)) {
+        if (c.y >= 1.0 || c.h < 0.25 || c.modelo === 'tapete' || c.modelo === 'cortina' || c.modelo === 'box') continue;
+        rets.push(c.ret);
+      }
+    }
+    cacheCaminho = { geracao, rets };
+    return rets;
   }
 
-  /** O ponto mais longe, no caminho até (x, z), aonde se chega sem bater em parede. */
-  function ateOnde(x: number, z: number): [number, number] {
-    const d = Math.hypot(x - eu.x, z - eu.z);
+  /** Dá para ficar de pé aqui: dentro do apartamento, longe das paredes e fora dos móveis. */
+  function livre(x: number, z: number, comMoveis = true): boolean {
+    const c = CIRCULACAO;
+    const dentro = areaEm(x, z) !== null || (x >= c.x && x <= c.x + c.w && z >= c.z && z <= c.z + c.d);
+    if (!dentro || !PAREDES.every((p) => distSegmento(x, z, p) > CORPO + ESPESSURA / 2)) return false;
+    const e = CORPO_MOVEL;
+    return !comMoveis || !noCaminho().some((r) => x > r.x - e && x < r.x + r.w + e && z > r.z - e && z < r.z + r.d + e);
+  }
+
+  /** De (x0, z0) até (x1, z1) em linha reta, o ponto mais longe aonde se chega sem bater. */
+  function ateOnde(x1: number, z1: number, x0 = eu.x, z0 = eu.z): [number, number] {
+    const d = Math.hypot(x1 - x0, z1 - z0);
     const passos = Math.max(1, Math.ceil(d / 0.04));
-    let ok: [number, number] = [eu.x, eu.z];
+    // Começou dentro de um móvel (ele foi arrastado para cá): sai dele ignorando os móveis.
+    const moveis = livre(x0, z0);
+    let ok: [number, number] = [x0, z0];
     for (let i = 1; i <= passos; i++) {
-      const px = eu.x + ((x - eu.x) * i) / passos, pz = eu.z + ((z - eu.z) * i) / passos;
-      if (!livre(px, pz)) break;
+      const px = x0 + ((x1 - x0) * i) / passos, pz = z0 + ((z1 - z0) * i) / passos;
+      if (!livre(px, pz, moveis)) break;
       ok = [px, pz];
     }
     return ok;
+  }
+
+  /**
+   * Caminho até (x, z) desviando de parede e móvel: uma grade de 10 cm e A*.
+   * Depois corta os cantos (vai em linha reta enquanto dá). Sem caminho, null.
+   */
+  function caminho(x: number, z: number): [number, number][] | null {
+    const P = 0.1;
+    const nx = Math.ceil(LARGURA / P) + 1, nz = Math.ceil(FUNDO / P) + 1;
+    const idx = (i: number, k: number) => k * nx + i;
+    const pode = new Int8Array(nx * nz).fill(-1); // -1: não visto; 0: bate; 1: livre
+    const ok = (i: number, k: number) => {
+      if (i < 0 || k < 0 || i >= nx || k >= nz) return false;
+      const j = idx(i, k);
+      if (pode[j] < 0) pode[j] = livre(i * P, k * P) ? 1 : 0;
+      return pode[j] === 1;
+    };
+    // Começo e fim: a célula livre mais perto.
+    const perto = (px: number, pz: number): [number, number] | null => {
+      const i0 = Math.round(px / P), k0 = Math.round(pz / P);
+      for (let r = 0; r <= 8; r++) {
+        let melhor: [number, number] | null = null, dm = Infinity;
+        for (let i = i0 - r; i <= i0 + r; i++) {
+          for (let k = k0 - r; k <= k0 + r; k++) {
+            if (Math.max(Math.abs(i - i0), Math.abs(k - k0)) !== r || !ok(i, k)) continue;
+            const dd = Math.hypot(i * P - px, k * P - pz);
+            if (dd < dm) [melhor, dm] = [[i, k], dd];
+          }
+        }
+        if (melhor) return melhor;
+      }
+      return null;
+    };
+    const ini = perto(eu.x, eu.z), fim = perto(x, z);
+    if (!ini || !fim) return null;
+    const alvo = idx(...fim);
+    const custo = new Float32Array(nx * nz).fill(Infinity);
+    const veio = new Int32Array(nx * nz).fill(-1);
+    const fechado = new Uint8Array(nx * nz);
+    // Fila de prioridade simples (heap binário) por custo + distância que falta.
+    const heap: [number, number][] = [];
+    const por = (j: number, f: number) => {
+      heap.push([f, j]);
+      for (let c = heap.length - 1; c > 0; ) {
+        const pai = (c - 1) >> 1;
+        if (heap[pai][0] <= heap[c][0]) break;
+        [heap[pai], heap[c]] = [heap[c], heap[pai]];
+        c = pai;
+      }
+    };
+    const tirar = (): number => {
+      const topo = heap[0][1];
+      const ult = heap.pop()!;
+      if (heap.length) {
+        heap[0] = ult;
+        for (let c = 0; ; ) {
+          const l = 2 * c + 1, r = l + 1;
+          let m = c;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === c) break;
+          [heap[m], heap[c]] = [heap[c], heap[m]];
+          c = m;
+        }
+      }
+      return topo;
+    };
+    const h = (j: number) => Math.hypot((j % nx) - fim[0], Math.floor(j / nx) - fim[1]);
+    const j0 = idx(...ini);
+    custo[j0] = 0;
+    por(j0, h(j0));
+    const VIZ: [number, number, number][] = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+    while (heap.length) {
+      const j = tirar();
+      if (fechado[j]) continue;
+      fechado[j] = 1;
+      if (j === alvo) break;
+      const i = j % nx, k = Math.floor(j / nx);
+      for (const [di, dk, c] of VIZ) {
+        // Na diagonal, os dois lados também têm de estar livres (não corta quina de parede).
+        if (!ok(i + di, k + dk) || (di && dk && (!ok(i + di, k) || !ok(i, k + dk)))) continue;
+        const n = idx(i + di, k + dk);
+        const novo = custo[j] + c;
+        if (novo < custo[n]) {
+          custo[n] = novo;
+          veio[n] = j;
+          por(n, novo + h(n));
+        }
+      }
+    }
+    if (!fechado[alvo]) return null;
+    const grade: [number, number][] = [];
+    for (let j = alvo; j >= 0; j = veio[j]) grade.push([(j % nx) * P, Math.floor(j / nx) * P]);
+    grade.reverse();
+    grade[0] = [eu.x, eu.z];
+    if (livre(x, z)) grade.push([x, z]);
+    // Cortar os cantos: de cada ponto, pula para o mais longe que se vê em linha reta.
+    const pts: [number, number][] = [grade[0]];
+    for (let a = 0; a < grade.length - 1; ) {
+      let b = grade.length - 1;
+      while (b > a + 1) {
+        const [ex, ez] = ateOnde(grade[b][0], grade[b][1], grade[a][0], grade[a][1]);
+        if (Math.hypot(ex - grade[b][0], ez - grade[b][1]) < 0.01) break;
+        b--;
+      }
+      pts.push(grade[b]);
+      a = b;
+    }
+    return pts;
   }
 
   function avisarLugar() {
@@ -2374,12 +2508,41 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     pedirQuadro();
   }
 
+  /** Comprimento de um caminho. */
+  const comprimento = (pts: [number, number][]) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+
   function andarAte(x: number, z: number) {
+    // Em linha reta, se dá; senão, contornando (móvel no meio, ou outro cômodo pela porta).
     const [x1, z1] = ateOnde(x, z);
-    const d = Math.hypot(x1 - eu.x, z1 - eu.z);
+    let pts: [number, number][] = [[eu.x, eu.z], [x1, z1]];
+    let virar = false;
+    if (Math.hypot(x1 - x, z1 - z) > 0.15) {
+      const c = caminho(x, z);
+      if (c && c.length > 1 && comprimento(c) > comprimento(pts) + 0.1) {
+        pts = c;
+        virar = c.length > 2;
+      }
+    }
+    const d = comprimento(pts);
     if (d < 0.05) return;
-    caminhada = { x0: eu.x, z0: eu.z, x1, z1, t0: performance.now(), dur: movimentoReduzido ? 1 : Math.max(250, (d / 2.2) * 1000) };
+    caminhada = { pts, t0: performance.now(), dur: movimentoReduzido ? 1 : Math.max(250, (d / 2.2) * 1000), virar };
     pedirQuadro();
+  }
+
+  /** O ponto a uma fração e (0 a 1) do caminho, e a direção em que se anda ali. */
+  function noCaminhoEm(pts: [number, number][], e: number): { x: number; z: number; dx: number; dz: number } {
+    let falta = comprimento(pts) * e;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+      const l = Math.hypot(bx - ax, bz - az);
+      if (falta <= l || i === pts.length - 1) {
+        const k = l ? Math.min(1, falta / l) : 1;
+        return { x: ax + (bx - ax) * k, z: az + (bz - az) * k, dx: (bx - ax) / (l || 1), dz: (bz - az) / (l || 1) };
+      }
+      falta -= l;
+    }
+    const [x, z] = pts[pts.length - 1];
+    return { x, z, dx: 0, dz: 0 };
   }
 
   /** Um quadro do passeio: a caminhada tocada e as teclas. Devolve true se ainda falta mexer. */
@@ -2390,8 +2553,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (caminhada) {
       const k = Math.min(1, (performance.now() - caminhada.t0) / caminhada.dur);
       const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-      eu.x = caminhada.x0 + (caminhada.x1 - caminhada.x0) * e;
-      eu.z = caminhada.z0 + (caminhada.z1 - caminhada.z0) * e;
+      const p = noCaminhoEm(caminhada.pts, e);
+      eu.x = p.x;
+      eu.z = p.z;
+      // Contornando, vira o rosto aos poucos para onde está indo (como quem anda).
+      if (caminhada.virar && (p.dx || p.dz) && k < 0.97) {
+        const quer = Math.atan2(-p.dx, -p.dz);
+        const dif = Math.atan2(Math.sin(quer - eu.yaw), Math.cos(quer - eu.yaw));
+        eu.yaw += dif * Math.min(1, dt * 6);
+      }
       if (k >= 1) caminhada = null;
       mexendo = true;
     }
@@ -2404,10 +2574,12 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const passo = 1.5 * dt;
       const nx = eu.x + (fx * frente - fz * lado) * passo;
       const nz = eu.z + (fz * frente + fx * lado) * passo;
-      // Encostou na parede: escorrega ao longo dela.
-      if (livre(nx, nz)) [eu.x, eu.z] = [nx, nz];
-      else if (livre(nx, eu.z)) eu.x = nx;
-      else if (livre(eu.x, nz)) eu.z = nz;
+      // Encostou na parede ou num móvel: escorrega ao longo dele. Se já
+      // está dentro de um (foi arrastado para cá), sai ignorando os móveis.
+      const m = livre(eu.x, eu.z);
+      if (livre(nx, nz, m)) [eu.x, eu.z] = [nx, nz];
+      else if (livre(nx, eu.z, m)) eu.x = nx;
+      else if (livre(eu.x, nz, m)) eu.z = nz;
       if (frente || lado || giro) caminhada = null;
       mexendo = true;
     }
@@ -2536,6 +2708,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
   const soltarTeclas = () => teclas.clear();
 
+  if (passeio && import.meta.env.DEV) Object.assign(host, { __andar: (x: number, z: number) => andarAte(x, z) });
   if (passeio) {
     controles.enabled = false;
     tela.style.touchAction = 'none';
