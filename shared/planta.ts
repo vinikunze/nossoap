@@ -86,6 +86,13 @@ export interface Modulo {
   tampo?: boolean;
   /** Rodapé recuado embaixo, do chão até a base. */
   rodape?: boolean;
+  /**
+   * Armário de quina (shared/projeto.ts, formarQuina): a pegada é a caixa em
+   * volta do L, o canto da parede fica no lado cx/cz dela (0 = menor x ou z)
+   * e tx/tz são as profundidades dos dois braços (o que encosta na parede de
+   * x e o que encosta na de z). Embaixo, porta em L; em cima, porta diagonal.
+   */
+  quina?: { cx: 0 | 1; cz: 0 | 1; tx: number; tz: number };
   chaves: string[];
 }
 
@@ -785,12 +792,25 @@ export function montar(a: Area, itens: Item[], layout: Record<string, Layout>): 
 const nomeDosItens = (its: Item[] | undefined, p: Peca) => its?.length ? its.map((i) => i.nome).join(' + ') : NOME_PECA[p.modelo] ?? 'Móvel';
 
 /** Tudo que ocupa o chão do cômodo, para o conferir() — os da lista marcados. */
+/** O chão que o armário ocupa: um retângulo, ou os dois braços do armário de quina. */
+export function pegadas(m: Modulo): Ret[] {
+  const q = m.quina;
+  if (!q) return [m.ret];
+  const r = m.ret;
+  return [
+    { x: q.cx ? r.x + r.w - q.tx : r.x, z: r.z, w: q.tx, d: r.d },
+    { x: r.x, z: q.cz ? r.z + r.d - q.tz : r.z, w: r.w, d: q.tz },
+  ];
+}
+
 export function caixasDe(a: Area, m: Montagem): Caixa[] {
   const caixas: Caixa[] = [];
   for (const p of a.pecas.filter((x) => x.fixa)) {
     caixas.push({ id: chavePeca(a.id, p), nome: NOME_PECA[p.modelo] ?? 'Móvel', ret: p.ret, y: p.y ?? 0, h: p.h, modelo: p.modelo, sujeito: false });
   }
-  for (const mod of a.modulos ?? []) caixas.push({ id: `modulo:${mod.id}`, nome: mod.nome, ret: mod.ret, y: mod.y, h: mod.h, sujeito: false });
+  for (const mod of a.modulos ?? []) {
+    for (const ret of pegadas(mod)) caixas.push({ id: `modulo:${mod.id}`, nome: mod.nome, ret, y: mod.y, h: mod.h, sujeito: false });
+  }
   for (const pm of m.pecas) {
     caixas.push({
       id: pm.chave, nome: nomeDosItens(pm.itens, pm.peca), ret: pm.lugar.ret, y: pm.lugar.y ?? 0, h: pm.lugar.h,

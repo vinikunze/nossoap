@@ -1245,6 +1245,92 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
   const lembrarAberto = new Map<string, number>();
 
+  /**
+   * Desenha o armário de quina dentro de g (sem girar, com y = 0 na base).
+   * Embaixo: corpo em L e duas portas, uma em cada braço, presas na ponta de
+   * fora e abrindo para o cômodo. Em cima (aéreo): corpo de cinco lados e uma
+   * porta só, na diagonal, como os aéreos de quina de verdade.
+   * Devolve como abrir as portas (0 fechada, 1 aberta).
+   */
+  function armarioDeQuina(
+    g: THREE.Group, mod: Modulo, corFrente: THREE.Material,
+    colocar: (pai: THREE.Object3D, larg: number, fundo: number, niveis: { y: number; hMax: number }[], z0?: number) => void,
+  ): (v: number) => void {
+    const q = mod.quina!;
+    const W = mod.ret.w, D = mod.ret.d, h = mod.h, t = 0.018;
+    const kx = q.cx ? W / 2 : -W / 2, kz = q.cz ? D / 2 : -D / 2;
+    const ux = q.cx ? -1 : 1, uz = q.cz ? -1 : 1;
+    const P = (a: number, b: number): [number, number] => [kx + ux * a, kz + uz * b];
+    const diagonal = mod.y >= 1.2;
+    // Pontos do contorno, a partir do canto da parede.
+    const A1 = P(0, D), A2 = P(q.tx, D), A3 = P(q.tx, q.tz), A4 = P(W, q.tz), A5 = P(W, 0);
+    const contorno = diagonal ? [P(0, 0), A1, A2, A4, A5] : [P(0, 0), A1, A2, A3, A4, A5];
+    const placa = (y: number, esp: number, mat: THREE.Material = mats.interno) => {
+      const forma = new THREE.Shape(contorno.map(([x, z]) => new THREE.Vector2(x, -z)));
+      const geo = new THREE.ExtrudeGeometry(forma, { depth: esp, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.y = y;
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+    };
+    // Corpo: fundo, teto, as duas costas na parede e os dois lados das pontas.
+    placa(0, t);
+    placa(h - t, t);
+    if (mod.tampo) placa(h, 0.03, mats.granito);
+    if (mod.rodape && mod.y > 0.02) placa(-mod.y, mod.y, mats.preto);
+    caixa(g, t, h, D, mats.interno, kx + (ux * t) / 2, 0, 0);
+    caixa(g, W, h, t, mats.interno, 0, 0, kz + (uz * t) / 2);
+    caixa(g, q.tx, h, t, mats.interno, kx + (ux * q.tx) / 2, 0, kz + uz * (D - t / 2));
+    caixa(g, t, h, q.tz, mats.interno, kx + ux * (W - t / 2), 0, kz + (uz * q.tz) / 2);
+    const n = mod.prateleiras ?? 0;
+    const vao = (h - 2 * t) / (n + 1);
+    const niveis: { y: number; hMax: number }[] = [];
+    for (let k = 0; k <= n; k++) {
+      if (k > 0) placa(t + k * vao - t, t);
+      niveis.push({ y: t + k * vao, hMax: vao - t - 0.01 });
+    }
+    // As coisas de dentro vão no braço maior.
+    const bracoX = q.tx * D >= W * q.tz;
+    const dentro = new THREE.Group();
+    dentro.position.set(bracoX ? kx + (ux * q.tx) / 2 : 0, 0, bracoX ? 0 : kz + (uz * q.tz) / 2);
+    g.add(dentro);
+    colocar(dentro, bracoX ? q.tx - 2 * t - 0.03 : W - 2 * t - 0.03, bracoX ? D - 2 * t - 0.03 : q.tz - 2 * t - 0.03, niveis);
+
+    // Uma folha de porta da dobradiça H até a ponta solta F, virada para fora (no sentido de fora).
+    const puxadorAlto = Math.min(0.2, h * 0.4);
+    const yPux = mod.y >= 1.4 ? 0.05 : h - 0.05 - puxadorAlto;
+    const folhas: { gira: THREE.Group; s: number }[] = [];
+    const folha = (H: [number, number], F: [number, number], fora: [number, number]) => {
+      const L = Math.hypot(F[0] - H[0], F[1] - H[1]);
+      if (L < 0.05) return;
+      const dir = [(F[0] - H[0]) / L, (F[1] - H[1]) / L];
+      const eixo = new THREE.Group();
+      eixo.position.set(H[0], 0, H[1]);
+      eixo.rotation.y = Math.atan2(-dir[1], dir[0]);
+      g.add(eixo);
+      // O +z do eixo, na planta, é (−dir.z, dir.x): de que lado fica o "fora"?
+      const s = Math.sign(-dir[1] * fora[0] + dir[0] * fora[1]) || 1;
+      const gira = new THREE.Group();
+      eixo.add(gira);
+      caixa(gira, L - 0.006, h - 0.006, 0.018, corFrente, L / 2, 0.003, s * 0.009);
+      caixa(gira, 0.016, puxadorAlto, 0.02, mats.dourado, L - 0.05, yPux, s * 0.028);
+      folhas.push({ gira, s });
+    };
+    if (diagonal) {
+      const len = Math.hypot(A4[0] - A2[0], A4[1] - A2[1]);
+      const nx = -(A4[1] - A2[1]) / len, nz = (A4[0] - A2[0]) / len;
+      const s = nx * ux + nz * uz > 0 ? 1 : -1;
+      folha(A2, A4, [s * nx, s * nz]);
+    } else {
+      folha(A2, A3, [ux, 0]);
+      folha(A4, A3, [0, uz]);
+    }
+    return (v) => {
+      for (const f of folhas) f.gira.rotation.y = -f.s * 1.9 * v;
+    };
+  }
+
   function construirModulo(a: Area, mod: Modulo, itens: Item[]) {
     const chave = `${a.id}/${mod.id}`;
     const frente = mod.frente;
@@ -1295,55 +1381,61 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
     let aplicar: (v: number) => void = () => {};
     // Armário novo de baixo e bancada: tampo de pedra em cima e rodapé recuado embaixo.
-    if (mod.tampo) {
-      const yTampo = mod.tipo === 'superficie' ? -0.03 : h;
-      caixa(g, w, 0.03, d + 0.02, mats.granito, 0, yTampo, 0.01);
-    }
-    if (mod.rodape && mod.y > 0.02) caixa(g, w - 0.01, mod.y, d - 0.06, mats.preto, 0, -mod.y, -0.03);
-    if (mod.tipo === 'superficie') {
-      colocar(g, w * 0.92, d * 0.9, [{ y: 0, hMax: h }]);
+    if (mod.quina) {
+      // Armário de quina: o grupo não gira; desenha no eixo da planta.
+      g.rotation.y = 0;
+      aplicar = armarioDeQuina(g, mod, corFrente, colocar);
     } else {
-      // Caixa do móvel, aberta na frente.
-      caixa(g, w, h, t, mats.interno, 0, 0, -d / 2 + t / 2);
-      caixa(g, t, h, d, mats.interno, -w / 2 + t / 2);
-      caixa(g, t, h, d, mats.interno, w / 2 - t / 2);
-      caixa(g, w - 2 * t, t, d - t, mats.interno, 0, 0, t / 2);
-      caixa(g, w - 2 * t, t, d - t, mats.interno, 0, h - t, t / 2);
-      const puxadorAlto = Math.min(0.2, h * 0.4);
-      if (mod.tipo === 'porta' || mod.tipo === 'aberto') {
-        const n = mod.prateleiras ?? 0;
-        const niveis: { y: number; hMax: number }[] = [];
-        const vao = (h - 2 * t) / (n + 1);
-        for (let k = 0; k <= n; k++) {
-          if (k > 0) caixa(g, w - 2 * t, t, d - t - 0.02, mats.interno, 0, t + k * vao - t, t / 2);
-          niveis.push({ y: t + k * vao, hMax: vao - t - 0.01 });
-        }
-        colocar(g, w - 2 * t - 0.03, d - t - 0.06, niveis, t / 2);
+      if (mod.tampo) {
+        const yTampo = mod.tipo === 'superficie' ? -0.03 : h;
+        caixa(g, w, 0.03, d + 0.02, mats.granito, 0, yTampo, 0.01);
       }
-      if (mod.tipo === 'porta') {
-        // Porta presa na dobradiça; abre girando para fora.
-        const esq = mod.dobradica !== 'dir';
-        const eixo = new THREE.Group();
-        eixo.position.set(esq ? -w / 2 : w / 2, 0, d / 2);
-        g.add(eixo);
-        const folha = caixa(eixo, w - 0.006, h - 0.006, 0.018, corFrente, esq ? w / 2 : -w / 2, 0.003, 0.009);
-        folha.userData = {};
-        const yPux = mod.y >= 1.4 ? 0.05 : h - 0.05 - puxadorAlto;
-        caixa(eixo, 0.016, puxadorAlto, 0.02, mats.dourado, esq ? w - 0.05 : -(w - 0.05), yPux, 0.028);
-        aplicar = (v) => (eixo.rotation.y = (esq ? -1 : 1) * 1.9 * v);
-      } else if (mod.tipo === 'gaveta') {
-        // Gaveta: corre para fora levando o que tem dentro.
-        const gaveta = new THREE.Group();
-        g.add(gaveta);
-        const larg = w - 2 * t - 0.012;
-        const alturaParede = h * 0.55;
-        caixa(gaveta, larg, 0.012, d - 0.04, mats.interno, 0, t + 0.004, -0.01);
-        for (const sx of [-1, 1]) caixa(gaveta, 0.012, alturaParede, d - 0.04, mats.interno, sx * (larg / 2 - 0.006), t + 0.004, -0.01);
-        caixa(gaveta, larg, alturaParede, 0.012, mats.interno, 0, t + 0.004, -d / 2 + 0.03);
-        caixa(gaveta, w - 0.006, h - 0.006, 0.018, corFrente, 0, 0.003, d / 2 + 0.009);
-        caixa(gaveta, Math.min(0.24, w * 0.4), 0.016, 0.02, mats.dourado, 0, h - 0.06, d / 2 + 0.028);
-        colocar(gaveta, larg - 0.04, d - 0.1, [{ y: t + 0.016, hMax: alturaParede * 0.9 }], -0.02);
-        aplicar = (v) => (gaveta.position.z = d * 0.72 * v);
+      if (mod.rodape && mod.y > 0.02) caixa(g, w - 0.01, mod.y, d - 0.06, mats.preto, 0, -mod.y, -0.03);
+      if (mod.tipo === 'superficie') {
+        colocar(g, w * 0.92, d * 0.9, [{ y: 0, hMax: h }]);
+      } else {
+        // Caixa do móvel, aberta na frente.
+        caixa(g, w, h, t, mats.interno, 0, 0, -d / 2 + t / 2);
+        caixa(g, t, h, d, mats.interno, -w / 2 + t / 2);
+        caixa(g, t, h, d, mats.interno, w / 2 - t / 2);
+        caixa(g, w - 2 * t, t, d - t, mats.interno, 0, 0, t / 2);
+        caixa(g, w - 2 * t, t, d - t, mats.interno, 0, h - t, t / 2);
+        const puxadorAlto = Math.min(0.2, h * 0.4);
+        if (mod.tipo === 'porta' || mod.tipo === 'aberto') {
+          const n = mod.prateleiras ?? 0;
+          const niveis: { y: number; hMax: number }[] = [];
+          const vao = (h - 2 * t) / (n + 1);
+          for (let k = 0; k <= n; k++) {
+            if (k > 0) caixa(g, w - 2 * t, t, d - t - 0.02, mats.interno, 0, t + k * vao - t, t / 2);
+            niveis.push({ y: t + k * vao, hMax: vao - t - 0.01 });
+          }
+          colocar(g, w - 2 * t - 0.03, d - t - 0.06, niveis, t / 2);
+        }
+        if (mod.tipo === 'porta') {
+          // Porta presa na dobradiça; abre girando para fora.
+          const esq = mod.dobradica !== 'dir';
+          const eixo = new THREE.Group();
+          eixo.position.set(esq ? -w / 2 : w / 2, 0, d / 2);
+          g.add(eixo);
+          const folha = caixa(eixo, w - 0.006, h - 0.006, 0.018, corFrente, esq ? w / 2 : -w / 2, 0.003, 0.009);
+          folha.userData = {};
+          const yPux = mod.y >= 1.4 ? 0.05 : h - 0.05 - puxadorAlto;
+          caixa(eixo, 0.016, puxadorAlto, 0.02, mats.dourado, esq ? w - 0.05 : -(w - 0.05), yPux, 0.028);
+          aplicar = (v) => (eixo.rotation.y = (esq ? -1 : 1) * 1.9 * v);
+        } else if (mod.tipo === 'gaveta') {
+          // Gaveta: corre para fora levando o que tem dentro.
+          const gaveta = new THREE.Group();
+          g.add(gaveta);
+          const larg = w - 2 * t - 0.012;
+          const alturaParede = h * 0.55;
+          caixa(gaveta, larg, 0.012, d - 0.04, mats.interno, 0, t + 0.004, -0.01);
+          for (const sx of [-1, 1]) caixa(gaveta, 0.012, alturaParede, d - 0.04, mats.interno, sx * (larg / 2 - 0.006), t + 0.004, -0.01);
+          caixa(gaveta, larg, alturaParede, 0.012, mats.interno, 0, t + 0.004, -d / 2 + 0.03);
+          caixa(gaveta, w - 0.006, h - 0.006, 0.018, corFrente, 0, 0.003, d / 2 + 0.009);
+          caixa(gaveta, Math.min(0.24, w * 0.4), 0.016, 0.02, mats.dourado, 0, h - 0.06, d / 2 + 0.028);
+          colocar(gaveta, larg - 0.04, d - 0.1, [{ y: t + 0.016, hMax: alturaParede * 0.9 }], -0.02);
+          aplicar = (v) => (gaveta.position.z = d * 0.72 * v);
+        }
       }
     }
     const anterior = lembrarAberto.get(chave) ?? 0;
@@ -1351,14 +1443,24 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     // Câmera para olhar dentro: de frente, um pouco de lado e, na gaveta, de
     // cima. No armário com prateleiras, mira a de baixo, que é a primeira a
     // encher. Nunca sai de dentro do cômodo.
-    const [dx, dz] = DIRECAO[frente];
+    let [dx, dz] = DIRECAO[frente];
     const vao = h / ((mod.prateleiras ?? 0) + 1);
     // Armário alto (limpeza, cabideiro): mira na altura das coisas, que ficam embaixo.
     const alturaAlvo = mod.tipo === 'porta' || mod.tipo === 'aberto' ? (h > 1.2 ? 0.55 : Math.min(h / 2, vao * 0.7)) : mod.tipo === 'superficie' ? 0.1 : h / 2;
     const centro = new THREE.Vector3(mod.ret.x + mod.ret.w / 2 - LARGURA / 2, mod.y + alturaAlvo, mod.ret.z + mod.ret.d / 2 - FUNDO / 2);
-    const [afasta, sobe] = mod.tipo === 'gaveta' ? [0.95, 0.85] : mod.tipo === 'superficie' ? [0.85, 0.7] : h > 1.2 ? [1.9, 0.55] : [1.0, 0.35];
+    if (mod.quina) {
+      // Olha a quina de frente, na diagonal, a partir do canto de dentro do L.
+      const q = mod.quina;
+      const ux = q.cx ? -1 : 1, uz = q.cz ? -1 : 1;
+      [dx, dz] = [ux * Math.SQRT1_2, uz * Math.SQRT1_2];
+      centro.x = (q.cx ? mod.ret.x + mod.ret.w - q.tx : mod.ret.x + q.tx) - LARGURA / 2;
+      centro.z = (q.cz ? mod.ret.z + mod.ret.d - q.tz : mod.ret.z + q.tz) - FUNDO / 2;
+    }
+    // Na quina, as duas folhas abertas avançam no cômodo: olha de mais longe.
+    const [afasta, sobe] = mod.quina ? [1.6, 0.75] : mod.tipo === 'gaveta' ? [0.95, 0.85] : mod.tipo === 'superficie' ? [0.85, 0.7] : h > 1.2 ? [1.9, 0.55] : [1.0, 0.35];
     const alvoOlhar = centro.clone().add(new THREE.Vector3(dx, 0, dz).multiplyScalar(mod.tipo === 'gaveta' ? 0.3 : 0.05));
-    const posOlhar = centro.clone().add(new THREE.Vector3(dx * afasta - dz * 0.3, sobe, dz * afasta + dx * 0.3));
+    const lado = mod.quina ? 0 : 0.3;
+    const posOlhar = centro.clone().add(new THREE.Vector3(dx * afasta - dz * lado, sobe, dz * afasta + dx * lado));
     const margem = 0.2;
     posOlhar.x = THREE.MathUtils.clamp(posOlhar.x, a.ret.x + margem - LARGURA / 2, a.ret.x + a.ret.w - margem - LARGURA / 2);
     posOlhar.z = THREE.MathUtils.clamp(posOlhar.z, a.ret.z + margem - FUNDO / 2, a.ret.z + a.ret.d - margem - FUNDO / 2);
@@ -2023,7 +2125,24 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   const linhaModulo = new THREE.LineBasicMaterial({ color: COR.dourado, depthTest: false, transparent: true });
   let arrastoModulo: {
     ids: string[]; dx: number; dz: number; id: number; x0: number; y0: number; moveu: boolean; final?: { frente: Frente; ret: Ret };
+    outros: { ret: Ret; y: number; h: number }[];
   } | null = null;
+
+  /**
+   * Os eletros e móveis do cômodo, para o armário arrastado não entrar neles.
+   * Fica de fora o que está dentro da própria coluna (forno na torre, cooktop
+   * no tampo): esse vai junto.
+   */
+  function obstaculos(ids: string[]): { ret: Ret; y: number; h: number }[] {
+    const mont = areaFoco && montagens.get(areaFoco.id);
+    if (!mont) return [];
+    const col = modulosNaTela().filter((m) => ids.includes(m.id));
+    const dentro = (r: Ret) =>
+      col.some((c) => r.x >= c.ret.x - 0.02 && r.x + r.w <= c.ret.x + c.ret.w + 0.02 && r.z >= c.ret.z - 0.02 && r.z + r.d <= c.ret.z + c.ret.d + 0.02);
+    return mont.pecas
+      .filter((pm) => pm.peca.modelo !== 'tapete' && pm.peca.modelo !== 'cortina' && pm.lugar.h >= 0.1 && !dentro(pm.lugar.ret))
+      .map((pm) => ({ ret: pm.lugar.ret, y: pm.lugar.y ?? 0, h: pm.lugar.h }));
+  }
 
   const chaveModulo = (id: string) => `${areaFoco?.id}/${id}`;
   const modulosNaTela = (): Modulo[] => {
@@ -2087,9 +2206,15 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     if (!id || !p || !alvo) return;
     e.stopImmediatePropagation();
     e.preventDefault();
+    // Armário de quina não se arrasta (é de duas paredes): só escolhe.
+    if (alvo.quina) {
+      if (moduloEscolhido !== id) escolherModulo(id);
+      return;
+    }
     tela.setPointerCapture(e.pointerId);
     const [cx, cz] = meio(alvo.ret);
-    arrastoModulo = { ids: pilha(mods, id), dx: cx - p.x, dz: cz - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false };
+    const ids = pilha(mods, id);
+    arrastoModulo = { ids, dx: cx - p.x, dz: cz - p.z, id: e.pointerId, x0: e.clientX, y0: e.clientY, moveu: false, outros: obstaculos(ids) };
     if (moduloEscolhido !== id) escolherModulo(id);
     tela.style.cursor = 'grabbing';
   }
@@ -2101,7 +2226,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     ar.moveu = true;
     const p = pontoNoChao(e);
     if (!p) return;
-    const r = encaixar(areaFoco, modulosNaTela(), ar.ids, p.x + ar.dx, p.z + ar.dz);
+    const r = encaixar(areaFoco, modulosNaTela(), ar.ids, p.x + ar.dx, p.z + ar.dz, ar.outros);
     ar.final = { frente: r.frente, ret: r.ret };
     for (const i of ar.ids) {
       const g = gruposModulo.get(chaveModulo(i));
