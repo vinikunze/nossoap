@@ -224,6 +224,15 @@ MCP, registre também em `d1_migrations`.
   (`validarProjeto`) e grava o projeto inteiro de uma vez (DELETE + INSERT
   num batch). Armários com a mesma pegada (gavetas empilhadas, torre) andam
   juntos: é a `pilha`.
+- **Passeio é um modo do mesmo motor** (`modo: 'passeio'` em
+  `src/lib/planta3d.ts`, tela em `Passeio.svelte`, 08/12/2026): em vez de
+  uma cena nova, a maquete monta com teto, paredes inteiras, sem
+  OrbitControls e com a câmera nos olhos. Assim armários, eletros, móveis,
+  medidas reais e planejados editados aparecem iguais nos dois jeitos de
+  ver, sem duplicar nada. Colisão só com `PAREDES` (corpo de 22 cm) e com a
+  regra de estar dentro de uma `AREA` ou da `CIRCULACAO`; móveis não
+  seguram. Os ouvintes de toque e teclado só são ligados no passeio, e os
+  da maquete normal saem cedo quando `passeio` é verdadeiro.
 - **Presente recebido mora em `reservas`** (migração 0006): `recebido_em`,
   `agradecido_em` e `pelo_link` (0 = anotado pelo casal, com um código de
   desfazer que ninguém tem). Comprar com `presente_de` e desfazer devolvem o

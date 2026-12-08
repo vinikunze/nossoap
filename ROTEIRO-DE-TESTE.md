@@ -126,6 +126,17 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Abram o app no outro celular: o armário novo aparece lá também.
 - [ ] No fim, **Voltar ao projeto original** (ou deixem, se gostaram).
 
+## 4f. Passear por dentro (3 min)
+
+- [ ] Na maquete da **Sala**, toquem em **Passear por dentro**: vocês
+      ficam na porta, olhando para dentro.
+- [ ] Toquem no chão perto do sofá: andam até lá. Arrastem para olhar em
+      volta. Toquem numa parede: param antes dela.
+- [ ] Pela fileira de baixo, vão para a **Cozinha** e toquem num armário:
+      aparece o que vai dentro.
+- [ ] Digam se a altura dos olhos (1,60 m) e a velocidade parecem certas
+      no celular de cada um.
+
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 
 Em itens com link de loja, abram o item e toquem em **Conferir agora**.
