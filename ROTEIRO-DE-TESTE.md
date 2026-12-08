@@ -150,9 +150,9 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Levem um armário até 4 ou 5 cm antes da quina e outro na outra
       parede, quase encostado: viram quina mesmo assim, com a altura e o
       tampo do que já estava lá.
-- [ ] Se o cômodo tiver armário entrando em outro (de antes), aparece o
-      quadro vermelho com **Encaixar tudo**: toquem e confiram que os
-      avisos de espaço somem. **Desfazer** volta como estava.
+- [ ] Se o cômodo tiver armário entrando em outro (de antes), o quadro
+      vermelho dos avisos, embaixo da maquete, tem o botão **Encaixar
+      tudo**: toquem e confiram que os avisos somem. **Desfazer** volta.
 - [ ] No **Início**, de longe: dá para ver o apartamento inteiro, com as
       paredes da frente baixinhas, nada cortado pela metade.
 - [ ] No **Arrumar** da Sala, arrastem o rack até a parede do sofá: ele

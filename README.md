@@ -181,8 +181,9 @@ MCP, registre também em `d1_migrations`.
   depois anéis de 5 cm, depois ímã de 8 cm no vizinho (`imas: false` em
   andar e largura, para o ímã não desfazer o que pediram). `andar`,
   `editar` (largura/profundidade), `girar`, `duplicar` e `adicionar`
-  passam por ele. `encaixarTudo` arruma o cômodo inteiro (botão "Encaixar
-  tudo" do editor) e forma as quinas; os da obra não se mexem.
+  passam por ele. `encaixarTudo` arruma o cômodo inteiro e forma as
+  quinas; os da obra não se mexem. O botão "Encaixar tudo" fica no quadro
+  dos avisos (`Planta3D.svelte`), com Desfazer depois.
 - **Quina padronizada** (`formarQuina`): folga `PERTO_QUINA` de 6 cm; a
   quina e as sobras pegam `y`, `h`, `tampo` e `rodape` do vizinho parado;
   braço menor que a profundidade do outro não forma L. Folha com menos de

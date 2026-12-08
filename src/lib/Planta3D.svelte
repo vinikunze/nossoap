@@ -7,7 +7,8 @@
   import EditorPlanejados from './EditorPlanejados.svelte';
   import Passeio from './Passeio.svelte';
   import type { AreaId, Conflito, Ajuste } from '../../shared/planta';
-  import { AREAS } from '../../shared/planta';
+  import { AREAS, area } from '../../shared/planta';
+  import { encaixarTudo, sobrepostos, comProjeto, type ProjetoArea } from '../../shared/projeto';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
   import type { InfoArea, Medicao, ModuloAberto, ModuloEscolhido, MovelEscolhido, Planta } from './planta3d';
@@ -128,6 +129,42 @@
   let avisos = $state<Conflito[]>([]);
   let ajustes = $state<Ajuste[]>([]);
   const avisosDoEscolhido = $derived(escolhido ? avisos.filter((a) => a.id === escolhido!.chave) : []);
+
+  // Armário entrando em outro (projeto salvo antes da regra de não invadir):
+  // o botão "Encaixar tudo" fica no próprio quadro dos avisos, o primeiro que
+  // aparece embaixo da maquete (Vini, 08/12/2026: "aonde está?").
+  const invasoes = $derived.by(() => {
+    if (modo === 'geral') return 0;
+    const p = estado.projeto[modo];
+    const a = area(modo);
+    return p && a ? sobrepostos(comProjeto(a, $state.snapshot(p) as ProjetoArea)).length : 0;
+  });
+  let antesDoEncaixe = $state<{ modo: AreaId; projeto: ProjetoArea } | null>(null);
+  async function encaixarOsArmarios() {
+    if (modo === 'geral') return;
+    const a = area(modo);
+    const p = estado.projeto[modo];
+    if (!a || !p) return;
+    const antes = $state.snapshot(p) as ProjetoArea;
+    const r = encaixarTudo(a, antes, planta?.obstaculos([]) ?? []);
+    if (!r.mudaram) {
+      estado.avisar('Não achei como encaixar sem invadir. Arrastem nos Planejados.', { erro: true });
+      return;
+    }
+    antesDoEncaixe = { modo, projeto: antes };
+    await estado.salvarProjeto(modo, r.projeto);
+    estado.avisar('Pronto: nenhum armário entra em outro, e os da quina viraram armário de quina.');
+  }
+  async function desfazerEncaixe() {
+    if (!antesDoEncaixe) return;
+    const { modo: m, projeto } = antesDoEncaixe;
+    antesDoEncaixe = null;
+    await estado.salvarProjeto(m, projeto);
+  }
+  // Mudou de cômodo: o desfazer era do outro.
+  $effect(() => {
+    if (antesDoEncaixe && antesDoEncaixe.modo !== modo) antesDoEncaixe = null;
+  });
 
   function temWebGL(): boolean {
     try {
@@ -269,12 +306,24 @@
       <ul>
         {#each avisos as a (a.id + a.tipo + a.texto)}<li>{a.texto}.</li>{/each}
       </ul>
+      {#if invasoes}
+        <div class="encaixar">
+          <p>{invasoes === 1 ? 'Um armário está entrando' : `${invasoes} armários estão entrando`} em outro. Um toque encaixa todos: cada um vai para o vão livre do lado (ou encolhe para caber), e os da quina viram armário de quina.</p>
+          <button onclick={encaixarOsArmarios}>Encaixar tudo</button>
+        </div>
+      {/if}
       <small>
         Marcado em vermelho no chão da maquete.
         {modo !== 'geral' && (estado.medidas?.[modo]?.largura_cm || estado.medidas?.[modo]?.fundo_cm)
           ? 'Usando as medidas que vocês tiraram do cômodo.'
           : 'A planta é aproximada: na dúvida, meçam (dá para pôr as medidas reais em Ajustes).'}
       </small>
+    </section>
+  {/if}
+  {#if antesDoEncaixe && !invasoes && situacao === 'pronta'}
+    <section class="encaixado" aria-live="polite">
+      <p><Check size={16} /> Armários encaixados: nenhum entra em outro.</p>
+      <button onclick={desfazerEncaixe}><Undo2 size={16} /> Desfazer</button>
     </section>
   {/if}
   {#if editando && modo !== 'geral' && situacao === 'pronta'}
@@ -488,6 +537,12 @@
   /* Avisos de espaço e provador, embaixo da maquete. */
   .avisos3d, .provador3d { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
   .avisos3d { background: var(--vermelho-suave); }
+  .encaixar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--esp-2) var(--esp-3); padding: var(--esp-2) 0; }
+  .encaixar p { flex: 1 1 240px; font-size: var(--fs-200); color: var(--texto); }
+  .encaixar button { min-height: 44px; padding: 0 var(--esp-4); border: 0; border-radius: 999px; background: var(--marinho); color: #fff; font-size: var(--fs-200); font-weight: var(--fw-semi); }
+  .encaixado { border-top: 1px solid var(--borda); background: var(--superficie); padding: var(--esp-3) var(--esp-4); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--esp-2); }
+  .encaixado p { display: flex; align-items: center; gap: 6px; font-size: var(--fs-200); color: var(--texto-2); }
+  .encaixado button { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 var(--esp-3); border: 1px solid var(--borda); border-radius: 999px; background: var(--superficie); color: var(--marinho); font-size: var(--fs-200); font-weight: var(--fw-semi); }
   .ajustes3d { border-top: 1px solid var(--borda); background: var(--dourado-suave); padding: var(--esp-3) var(--esp-4); display: grid; gap: var(--esp-2); }
   .ajustes3d h3 { display: flex; align-items: center; gap: 6px; font-size: var(--fs-300); font-weight: var(--fw-semi); }
   .ajustes3d ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--fs-200); }

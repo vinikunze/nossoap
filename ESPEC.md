@@ -482,13 +482,15 @@ certinho, padronizado com o resto da cozinha. Ou de qualquer outro cômodo."
   Braço que só cobre a frente do outro (folha de menos de 12 cm) vira um
   painel fixo, sem puxador, como o "canto cego" das cozinhas de verdade.
 - **Encaixar tudo**: projeto salvo antes desta regra pode ter armário
-  entrando em outro. Nos Planejados, um quadro vermelho diz quantos e tem o
-  botão **Encaixar tudo**: os da obra (e o que vocês mudaram de lugar
+  entrando em outro. No quadro vermelho dos avisos de espaço, logo embaixo
+  da maquete do cômodo (sem precisar abrir os Planejados), aparece quantos
+  e o botão **Encaixar tudo** (no começo ficava só dentro dos Planejados,
+  embaixo da lista de avisos, e o Vini não achou): os da obra (e o que vocês mudaram de lugar
   neles) ficam onde estão; dos criados por vocês, primeiro o que está no
   canto, depois os outros, do mais antigo ao mais novo, cada um vai para o
   vão livre ao lado (andando no máximo 30 cm, para não pular para o outro
   lado da torre) ou encolhe para o vão em que está. Depois forma as quinas.
-  Dá para desfazer.
+  Depois do toque, o quadro "Armários encaixados" tem o **Desfazer**.
 - Na cozinha de vocês (cópia testada em 08/12/2026): os 6 avisos sumiram;
   o "Armário de baixo 3" e o "4" viraram um armário de quina em L que vai
   da parede até a torre (95 cm por 60 cm); os aéreos "2" e "3" viraram um
