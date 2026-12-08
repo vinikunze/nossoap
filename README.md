@@ -157,6 +157,15 @@ MCP, registre também em `d1_migrations`.
   um dedo anda (`TOUCH.PAN`), dois dedos giram e dão zoom (`DOLLY_ROTATE`), e
   a maquete toma o toque inteiro (`touch-action: none`). Afastando, volta ao
   de antes. A dica embaixo da maquete muda junto.
+- **No mouse, o mesmo** (08/12/2026, Vini: "a câmera fica sempre
+  centralizada e eu não consigo mudar"): com zoom, `ajustarToque` também
+  troca `mouseButtons`: o botão esquerdo anda (`MOUSE.PAN`) e o direito gira.
+  De longe, esquerdo gira e direito anda, e a dica diz isso.
+- **Barra por cima da maquete não esconde nada** (`reservarTopo`): nos modos
+  Medir, Planejados e Arrumar, a barra de cima cobria o alto dos armários. A
+  câmera ganha um `setViewOffset` que desce a imagem metade da altura da
+  barra, e `distanciaIdeal` enquadra na faixa de baixo dela. O raio do
+  clique usa a mesma projeção, então clicar continua acertando.
 - **Limite do passeio é um retângulo** (`prenderCentro`), o do cômodo com
   30 cm de folga (ou o apartamento). Era o círculo dos controles
   (`maxTargetRadius`), que deixava pouco caminho perto da borda depois do
