@@ -52,6 +52,8 @@ export interface Item {
   financas_id: number | null;
   /** 1 = aparece no link da lista de presentes. */
   presente: number;
+  /** Armário, gaveta ou bancada escolhido (id do módulo da planta). null = automático, pelo nome. */
+  guardar_em?: string | null;
   /** Só na tela: a maquete mostra a foto desta outra origem (a da opção provada). */
   foto_url?: string | null;
 }
@@ -124,6 +126,10 @@ export interface ProdutoDoLink {
   altura_cm: number | null;
   profundidade_cm: number | null;
   link: string;
+  /** A loja bloqueou ou a página não tinha os dados: o que dizer a vocês. */
+  aviso?: string | null;
+  /** O nome saiu do próprio endereço (sem acento): melhor conferir. */
+  nome_do_link?: boolean;
 }
 
 /** Posição de um móvel ou item arrastado na maquete. */

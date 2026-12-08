@@ -62,6 +62,7 @@ export interface DadosItem {
   altura_cm?: number | null;
   profundidade_cm?: number | null;
   presente?: number;
+  guardar_em?: string | null;
 }
 
 export interface DadosLancamento {
@@ -86,7 +87,7 @@ export interface DadosOpcao {
 }
 
 export const api = {
-  eu: () => pedir<{ email: string; porSenha: boolean }>('GET', 'eu'),
+  eu: () => pedir<{ email: string; porSenha: boolean; financas?: boolean }>('GET', 'eu'),
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
   dados: () =>

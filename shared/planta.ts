@@ -197,8 +197,12 @@ export const AREAS: Area[] = [
       { id: 'cuba', modelo: 'cuba', ret: { x: 0.12, z: 2.86, w: 0.42, d: 0.4 }, y: 0.9, h: 0.01, frente: 'x+', fixa: true },
     ],
     modulos: [
-      { id: 'formas', nome: 'Armário de formas e assadeiras', tipo: 'porta', ret: { x: 0.06, z: 0.78, w: 0.6, d: 0.6 }, y: 0.1, h: 0.62, frente: 'x+', dobradica: 'dir', prateleiras: 1,
-        chaves: ['forma', 'assadeira', 'marinex', 'refratario', 'travessa', 'tabua', 'bandeja', 'pirex'] },
+      // Liquidificador, air fryer e afins ficam guardados aqui, não na bancada
+      // (pedido do Vini em 07/12/2026). Quem quiser outro lugar escolhe no item.
+      { id: 'formas', nome: 'Armário de eletros e formas', tipo: 'porta', ret: { x: 0.06, z: 0.78, w: 0.6, d: 0.6 }, y: 0.1, h: 0.62, frente: 'x+', dobradica: 'dir', prateleiras: 1,
+        chaves: ['forma', 'assadeira', 'marinex', 'refratario', 'travessa', 'tabua', 'bandeja', 'pirex',
+          'liquidificador', 'mixer', 'airfryer', 'air fryer', 'fritadeira', 'sanduicheira', 'grill', 'chaleira', 'cafeteira',
+          'torradeira', 'batedeira', 'processador', 'panela eletrica', 'panela de pressao eletrica', 'multiprocessador', 'espremedor eletrico', 'pipoqueira', 'iogurteira'] },
       { id: 'diversos', nome: 'Armário de diversos', tipo: 'porta', ret: { x: 0.06, z: 0.78, w: 0.6, d: 0.6 }, y: 1.86, h: 0.44, frente: 'x+', dobradica: 'dir',
         chaves: ['balanca', 'diversos'] },
       { id: 'panelas', nome: 'Armário de panelas', tipo: 'porta', ret: { x: 0.06, z: 1.4, w: 0.6, d: 0.6 }, y: 0.1, h: 0.74, frente: 'x+', dobradica: 'esq', prateleiras: 1,
@@ -212,7 +216,7 @@ export const AREAS: Area[] = [
       { id: 'pia', nome: 'Armário da pia', tipo: 'porta', ret: { x: 0.06, z: 2.64, w: 0.6, d: 0.66 }, y: 0.1, h: 0.74, frente: 'x+', dobradica: 'dir',
         chaves: ['lixeira', 'lixo', 'produto', 'esponja', 'desengordurante', 'limpeza'] },
       { id: 'bancada', nome: 'Bancada', tipo: 'superficie', ret: { x: 0.1, z: 2.06, w: 0.52, d: 0.52 }, y: 0.9, h: 0.4, frente: 'x+',
-        chaves: ['liquidificador', 'mixer', 'airfryer', 'air fryer', 'fritadeira', 'sanduicheira', 'chaleira', 'cafeteira', 'coador', 'torradeira', 'batedeira', 'garrafa', 'porta-papel', 'porta papel', 'processador'] },
+        chaves: ['coador', 'garrafa', 'porta-papel', 'porta papel', 'fruteira'] },
       { id: 'lado_pia', nome: 'Ao lado da pia', tipo: 'superficie', ret: { x: 0.1, z: 2.66, w: 0.52, d: 0.2 }, y: 0.9, h: 0.35, frente: 'x+',
         chaves: ['escorredor de louca', 'escorredor de prato', 'porta-detergente', 'porta detergente', 'dispenser', 'rodinho de pia'] },
       { id: 'potes', nome: 'Armário de potes e temperos', tipo: 'porta', ret: { x: 0.06, z: 1.4, w: 0.36, d: 0.6 }, y: 1.5, h: 0.7, frente: 'x+', dobradica: 'esq', prateleiras: 1,
@@ -380,6 +384,37 @@ export function pecaDoItem(a: Area, nomeDoItem: string): Peca | undefined {
   return ehTecido(nome) ? undefined : melhor(a.pecas, nome);
 }
 
+/**
+ * O cômodo provável de um item novo, pelo nome que veio da loja: a área cujo
+ * móvel ou armário combina mais cedo no nome. Duas áreas empatadas (uma
+ * "mesa" que cabe na sala e na varanda): não adivinha.
+ */
+export function areaProvavel(ids: (string | null | undefined)[], nomeDoItem: string): string | undefined {
+  const nome = normalizar(nomeDoItem);
+  const tecido = ehTecido(nome);
+  let achou: { id: string; pos: number; tam: number } | undefined;
+  let empate = false;
+  for (const id of new Set(ids)) {
+    const a = area(id);
+    if (!a) continue;
+    const opcoes = [...(tecido ? [] : a.pecas), ...(a.modulos ?? [])];
+    let melhorDaArea: { pos: number; tam: number } | undefined;
+    for (const o of opcoes) {
+      for (const k of o.chaves ?? []) {
+        const pos = posicao(nome, k);
+        if (pos < 0) continue;
+        if (!melhorDaArea || pos < melhorDaArea.pos || (pos === melhorDaArea.pos && k.length > melhorDaArea.tam)) melhorDaArea = { pos, tam: k.length };
+      }
+    }
+    if (!melhorDaArea) continue;
+    if (!achou || melhorDaArea.pos < achou.pos || (melhorDaArea.pos === achou.pos && melhorDaArea.tam > achou.tam)) {
+      achou = { id: a.id, ...melhorDaArea };
+      empate = false;
+    } else if (melhorDaArea.pos === achou.pos && melhorDaArea.tam === achou.tam) empate = true;
+  }
+  return empate ? undefined : achou?.id;
+}
+
 /** Módulo (armário, gaveta, bancada) onde o item é guardado. */
 export function moduloDoItem(a: Area, nomeDoItem: string): Modulo | undefined {
   const mods = a.modulos ?? [];
@@ -401,11 +436,22 @@ function juntar(m: Map<string, Item[]>, id: string, i: Item) {
   else m.set(id, [i]);
 }
 
+/** O armário que vocês escolheram para o item, se for deste cômodo. */
+export function moduloEscolhido(a: Area, i: Pick<Item, 'guardar_em'>): Modulo | undefined {
+  return i.guardar_em ? a.modulos?.find((m) => m.id === i.guardar_em) : undefined;
+}
+
 export function distribuir(a: Area, itens: Item[]): Distribuicao {
   const pecas = new Map<string, Item[]>();
   const modulos = new Map<string, Item[]>();
   const pequenos: Item[] = [];
   for (const i of itens) {
+    // Escolha de vocês ("Onde guardar") vale mais que o nome.
+    const escolhido = moduloEscolhido(a, i);
+    if (escolhido) {
+      juntar(modulos, escolhido.id, i);
+      continue;
+    }
     const p = pecaDoItem(a, i.nome);
     if (p) {
       juntar(pecas, p.id, i);

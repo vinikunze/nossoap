@@ -129,7 +129,7 @@ describe('sugestões', () => {
   });
 });
 
-import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO } from '../shared/planta';
+import { AREAS, area, pecaDoItem, moduloDoItem, miniaturaDo, distribuir, situacao, PAREDES, PORTAS, JANELAS, LARGURA, FUNDO, areaProvavel } from '../shared/planta';
 
 describe('planta', () => {
   const peca = (a: string, nome: string) => pecaDoItem(area(a)!, nome)?.id;
@@ -224,7 +224,10 @@ describe('planta', () => {
       ['cozinha', 'Pratos de sobremesa', 'loucas'], ['cozinha', 'Bowls', 'loucas'], ['cozinha', 'Tigela', 'loucas'],
       ['cozinha', 'Jogo de copos', 'copos'], ['cozinha', 'Jogo de xícaras', 'copos'], ['cozinha', 'Jogo de taças', 'copos'], ['cozinha', 'Canecas', 'copos'],
       ['cozinha', 'Pote hermético', 'potes'], ['cozinha', 'Lata hermética de tempero', 'potes'], ['cozinha', 'Porta-presunto e queijo', 'potes'], ['cozinha', 'Saleiro', 'potes'],
-      ['cozinha', 'Airfryer', 'bancada'], ['cozinha', 'Chaleira elétrica', 'bancada'], ['cozinha', 'Mixer de cappuccino', 'bancada'], ['cozinha', 'Porta-papel toalha', 'bancada'],
+      // Eletros vão para dentro do armário (pedido do Vini em 07/12/2026), não para a bancada.
+      ['cozinha', 'Airfryer', 'formas'], ['cozinha', 'Chaleira elétrica', 'formas'], ['cozinha', 'Mixer de cappuccino', 'formas'],
+      ['cozinha', 'Liquidificador', 'formas'], ['cozinha', 'Panela elétrica de arroz', 'formas'], ['cozinha', 'Batedeira planetária', 'formas'],
+      ['cozinha', 'Espremedor elétrico', 'formas'], ['cozinha', 'Espremedor de alho', 'utensilios'], ['cozinha', 'Porta-papel toalha', 'bancada'],
       ['cozinha', 'Garrafa térmica', 'bancada'], ['cozinha', 'Lixeira de cozinha', 'pia'], ['cozinha', 'Balança digital de cozinha', 'diversos'],
       ['cozinha', 'Geladeira', 'geladeira'], ['cozinha', 'Micro-ondas', 'microondas'],
       ['quarto1', 'Jogo de lençol de casal', 'cama'], ['quarto1', 'Colcha aveludada preta', 'cama'], ['quarto1', 'Travesseiros', 'maleiro'],
@@ -512,5 +515,41 @@ describe('medidas reais', () => {
     const c = conflitos(s, caixasDe(s, montar(s, [sofa], {})));
     expect(c[0]).toMatchObject({ tipo: 'tamanho' });
     expect(c[0].texto).toContain('268 cm');
+  });
+});
+
+describe('onde guardar (escolha de vocês)', () => {
+  const coz = () => area('cozinha')!;
+  it('a escolha vence o nome, até de uma peça', () => {
+    const d = distribuir(coz(), [
+      item({ id: 1, nome: 'Liquidificador', guardar_em: 'diversos' }),
+      item({ id: 2, nome: 'Micro-ondas', guardar_em: 'bancada' }),
+      item({ id: 3, nome: 'Cafeteira' }),
+    ]);
+    expect(d.modulos.get('diversos')?.map((i) => i.id)).toEqual([1]);
+    expect(d.modulos.get('bancada')?.map((i) => i.id)).toEqual([2]);
+    expect(d.pecas.get('microondas')).toBeUndefined();
+    expect(d.modulos.get('formas')?.map((i) => i.id)).toEqual([3]);
+  });
+  it('armário de outro cômodo é ignorado (volta ao automático)', () => {
+    const d = distribuir(coz(), [item({ id: 1, nome: 'Liquidificador', guardar_em: 'gabinete' })]);
+    expect(d.modulos.get('formas')?.map((i) => i.id)).toEqual([1]);
+  });
+});
+
+describe('cômodo provável de um item que veio pelo link', () => {
+  const ids = AREAS.map((a) => a.id);
+  it('pelo nome que a loja dá', () => {
+    expect(areaProvavel(ids, 'Geladeira Frost Free Duplex 415 Litros Inox Brastemp')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Cooktop de inducao 4 bocas dako supreme')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Liquidificador arno power mix')).toBe('cozinha');
+    expect(areaProvavel(ids, 'Sofá retrátil 3 lugares')).toBe('sala');
+    expect(areaProvavel(ids, 'Toalha de banho')).toBe('bwc');
+    expect(areaProvavel(ids, 'Máquina de lavar 12kg')).toBe('servico');
+  });
+  it('não chuta quando não sabe, e só entre os cômodos que vocês têm', () => {
+    expect(areaProvavel(ids, 'Xbox Game Pass')).toBeUndefined();
+    expect(areaProvavel(['sala', 'bwc'], 'Geladeira Brastemp')).toBeUndefined();
+    expect(areaProvavel([null, undefined], 'Geladeira')).toBeUndefined();
   });
 });

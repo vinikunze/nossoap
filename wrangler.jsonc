@@ -23,9 +23,11 @@
   ],
   // Porta interna para o Nossas Finanças (outro Worker na mesma conta):
   // lançar a compra lá sem endereço público nem login. Ver worker/index.ts.
-  "services": [
-    { "binding": "FINANCAS", "service": "financas-casal", "entrypoint": "NossoAp" }
-  ],
+  // DESLIGADA em 07/12/2026, a pedido do Vini ("por enquanto"). Sem ela, o app
+  // esconde tudo do Finanças e a API responde 503. Para religar, descomente:
+  // "services": [
+  //   { "binding": "FINANCAS", "service": "financas-casal", "entrypoint": "NossoAp" }
+  // ],
   "vars": {
     // Segunda trava, além do Access: só estes e-mails passam pela API.
     "EMAILS_PERMITIDOS": "vinihkunze@gmail.com,sluise981@gmail.com"

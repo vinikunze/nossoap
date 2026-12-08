@@ -22,7 +22,7 @@
 
   // Lembra a escolha: quem lança sempre não precisa marcar toda vez.
   // Comprado, desfeito e comprado de novo: o lançamento antigo continua lá.
-  let lancar = $state(!original.financas_id && localStorage.getItem(LANCAR) === '1');
+  let lancar = $state(estado.financas && !original.financas_id && localStorage.getItem(LANCAR) === '1');
   let lanc = $state<Lancamento>({ quem: null, forma: 'pix', cartao_id: null, parcelas: 1, categoria_id: null, data: '' });
   let lancPronto = $state(false);
 
@@ -115,7 +115,9 @@
   <CampoValor bind:valor={pago} rotulo="Quanto pagaram (total)"
     dica={original.estimado_centavos !== null ? 'Preenchido com o preço estimado. Ajuste se foi diferente.' : ''} />
 
-  {#if original.financas_id}
+  {#if !estado.financas}
+    <!-- Ligação com o Nossas Finanças desligada: nada a mostrar. -->
+  {:else if original.financas_id}
     <p class="ja-lancado"><Wallet size={16} aria-hidden="true" /> Já foi lançado no Nossas Finanças antes. Não lança de novo.</p>
   {:else}
   <section class="financas" class:aberta={lancar}>

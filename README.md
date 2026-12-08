@@ -149,6 +149,12 @@ MCP, registre também em `d1_migrations`.
   ninguém se perder no vazio; "Recentrar" volta ao começo. Com dois dedos na
   maquete, um `touchmove` não passivo impede a página de rolar; um dedo na
   vertical continua rolando a página, como antes.
+- **Ler o link** (`/api/ler-link`, 07/12/2026): página da loja (JSON-LD, og:,
+  texto); se o endereço é `/<nome>/p`, também o catálogo público da VTEX
+  (ficha técnica com as medidas); se a loja bloqueia, o nome sai do próprio
+  link e a resposta traz `aviso`. Até 3 buscas por leitura, dentro das 50 do
+  plano gratuito. Tela anti-robô se reconhece pelo endereço final
+  (`ehTelaDeBloqueio`), senão o "nome" do produto viraria "Mercado Libre".
 - **Preço sem agendamento** (07/12/2026): o plano gratuito dá 5 crons por
   conta, e passar disso derruba a publicação. A abertura do app (`/api/dados`)
   confere 2 links velhos (mais de 20 h) com `ctx.waitUntil`, depois de
@@ -157,6 +163,10 @@ MCP, registre também em `d1_migrations`.
   requisição do plano gratuito é o risco aqui (página grande); por isso o
   acompanhamento usa `lerPreco`, que só olha JSON-LD e `meta`, e não o texto
   inteiro como o "Preencher".
+- **A ligação com o Nossas Finanças está desligada** (07/12/2026, pedido do
+  Vini): o bloco `services` do `wrangler.jsonc` está comentado. O app lê
+  `financas` em `/api/eu` e esconde os botões; a API responde 503. Para
+  religar, descomente e publique (o `financas-casal` já exporta a porta).
 - **Nossas Finanças por porta interna** (*service binding* com
   `WorkerEntrypoint`): chamada direta entre os dois Workers da mesma conta,
   sem URL pública, sem token e sem passar pelo Access de lá. O lado de lá

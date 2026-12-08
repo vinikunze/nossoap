@@ -9,6 +9,8 @@ class Estado {
   email = $state('');
   /** Entrou com usuário e senha (e não pelo código do e-mail do Access). */
   porSenha = $state(false);
+  /** A ligação com o Nossas Finanças está ligada no servidor. Desligada, o app esconde os botões de lançar. */
+  financas = $state(false);
   comodos = $state<Comodo[]>([]);
   itens = $state<Item[]>([]);
   /** Móveis que vocês arrastaram na maquete: chave → posição. */
@@ -28,7 +30,7 @@ class Estado {
 
   /** Gaveta aberta. Só uma por vez. */
   gaveta = $state<
-    | { tipo: 'novo'; comodo_id?: number }
+    | { tipo: 'novo'; comodo_id?: number; link?: string }
     | { tipo: 'editar'; item: Item }
     | { tipo: 'comprar'; item: Item }
     | null
@@ -49,6 +51,7 @@ class Estado {
     const [eu, dados] = await Promise.all([api.eu(), api.dados()]);
     this.email = eu.email;
     this.porSenha = eu.porSenha;
+    this.financas = !!eu.financas;
     this.comodos = dados.comodos;
     this.itens = dados.itens;
     this.layout = Object.fromEntries((dados.layout ?? []).map((l) => [l.chave, l]));

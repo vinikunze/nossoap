@@ -12,7 +12,7 @@ import {
 } from './acesso';
 import { AREAS, LARGURA, FUNDO, type MedidasReais } from '../shared/planta';
 import type { Prioridade } from '../shared/tipos';
-import { lerProduto, lerPreco, enderecoPublico } from './link';
+import { lerProduto, lerPreco, enderecoPublico, ehTelaDeBloqueio, slugVtex, lerVtex, nomeDoEndereco, nomeDaLoja, type Produto } from './link';
 
 /** A porta interna do Nossas Finanças (classe NossoAp do worker financas-casal). */
 interface Financas {
@@ -35,7 +35,7 @@ const PRIORIDADES: Prioridade[] = ['essencial', 'logo', 'um_dia'];
 
 const CAMPOS_ITEM = `id, comodo_id, nome, quantidade, prioridade, estimado_centavos, pago_centavos,
   link, obs, comprado, comprado_em, criado_em, largura_cm, altura_cm, profundidade_cm, opcao_ativa,
-  conferido_em, conferido_erro, financas_id, presente,
+  conferido_em, conferido_erro, financas_id, presente, guardar_em,
   (SELECT atualizado_em FROM fotos f WHERE f.item_id = itens.id) AS foto`;
 
 const CAMPOS_OPCAO = `id, item_id, nome, preco_centavos, link, largura_cm, altura_cm, profundidade_cm, obs, criado_em,
@@ -158,6 +158,14 @@ const agora = () => new Date().toISOString();
 
 // ---------- itens ----------
 
+/** Armário, gaveta ou bancada escolhido para o item (id de um módulo da planta). Vazio = automático. */
+function guardarEm(v: unknown, atual: string | null): string | null {
+  if (v === undefined) return atual;
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string' || !AREAS.some((a) => a.modulos?.some((m) => m.id === v))) throw new Erro(400, 'Lugar para guardar inválido.');
+  return v;
+}
+
 async function lerItem(env: Env, itemId: number) {
   const i = await env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens WHERE id = ?`).bind(itemId).first();
   if (!i) throw new Erro(404, 'Item não encontrado.');
@@ -175,8 +183,8 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
 
   const novo = await env.DB.prepare(
     `INSERT INTO itens (chave, comodo_id, nome, quantidade, prioridade, estimado_centavos, link, obs, criado_por,
-       largura_cm, altura_cm, profundidade_cm, presente)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+       largura_cm, altura_cm, profundidade_cm, presente, guardar_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   ).bind(
     chave,
     await comodoAtivo(env, b.comodo_id),
@@ -191,21 +199,22 @@ async function criarItem(env: Env, req: Request, email: string): Promise<Respons
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
     zeroOuUm(b.presente, 0),
+    guardarEm(b.guardar_em, null),
   ).first<{ id: number }>();
   return json(await lerItem(env, novo!.id), 201);
 }
 
 async function editarItem(env: Env, req: Request, itemId: number): Promise<Response> {
   const b = await corpo(req);
-  const atual = await env.DB.prepare('SELECT comodo_id, comprado, link, presente FROM itens WHERE id = ?').bind(itemId)
-    .first<{ comodo_id: number; comprado: number; link: string | null; presente: number }>();
+  const atual = await env.DB.prepare('SELECT comodo_id, comprado, link, presente, guardar_em FROM itens WHERE id = ?').bind(itemId)
+    .first<{ comodo_id: number; comprado: number; link: string | null; presente: number; guardar_em: string | null }>();
   if (!atual) throw new Erro(404, 'Item não encontrado.');
   // Item pode continuar num cômodo que foi arquivado depois; só não pode ir para um.
   const comodo = b.comodo_id === atual.comodo_id ? atual.comodo_id : await comodoAtivo(env, b.comodo_id);
   const item = await env.DB.prepare(
     `UPDATE itens SET comodo_id = ?, nome = ?, quantidade = ?, prioridade = ?, estimado_centavos = ?,
        pago_centavos = ?, link = ?, obs = ?, largura_cm = ?, altura_cm = ?, profundidade_cm = ?, presente = ?,
-       atualizado_em = ?
+       guardar_em = ?, atualizado_em = ?
      WHERE id = ? RETURNING id`,
   ).bind(
     comodo,
@@ -221,6 +230,7 @@ async function editarItem(env: Env, req: Request, itemId: number): Promise<Respo
     cm(b.altura_cm, 'Altura', 300),
     cm(b.profundidade_cm, 'Profundidade', 600),
     zeroOuUm(b.presente, atual.presente),
+    guardarEm(b.guardar_em, atual.guardar_em),
     agora(),
     itemId,
   ).first<{ id: number }>();
@@ -464,14 +474,57 @@ async function lerLink(req: Request): Promise<Response> {
   const b = await corpo(req);
   const url = enderecoPublico(b.url);
   if (!url) throw new Erro(400, 'Cole o endereço completo da página do produto.', 'link');
-  const { bytes, tipo, final } = await buscar(url, 'text/html,application/xhtml+xml', 3_000_000);
-  if (!tipo.includes('html')) throw new Erro(400, 'Esse link não é uma página de produto.', 'link');
-  const html = new TextDecoder().decode(bytes);
-  const p = lerProduto(html, final);
-  if (!p.nome && !p.preco_centavos && !p.imagem) {
-    throw new Erro(422, 'Não achei os dados do produto nessa página. Algumas lojas só mostram para navegador de verdade; preencha à mão.', 'link');
+  const vazio: Produto = { nome: null, preco_centavos: null, imagem: null, largura_cm: null, altura_cm: null, profundidade_cm: null };
+  let p: Produto = vazio;
+  let bloqueada = false;
+  let erroDaLoja = '';
+  try {
+    const { bytes, tipo, final } = await buscar(url, 'text/html,application/xhtml+xml', 3_000_000);
+    if (ehTelaDeBloqueio(url, new URL(final))) bloqueada = true;
+    else if (tipo.includes('html')) p = lerProduto(new TextDecoder().decode(bytes), final);
+  } catch (e) {
+    if (!(e instanceof Erro)) throw e;
+    bloqueada = e.status === 502 && /bloqueia/.test(e.message);
+    erroDaLoja = e.message;
   }
-  return json({ ...p, link: url.href });
+  // Loja VTEX: a ficha técnica (medidas) só vem pela consulta de catálogo.
+  const slug = slugVtex(url);
+  const faltaMedida = !p.largura_cm || !p.altura_cm || !p.profundidade_cm;
+  if (slug && (faltaMedida || !p.preco_centavos || !p.nome)) {
+    try {
+      const api = new URL(`/api/catalog_system/pub/products/search/${encodeURIComponent(slug)}/p`, url.origin);
+      const { bytes, tipo } = await buscar(api, 'application/json', 1_000_000);
+      const v = tipo.includes('json') ? lerVtex(JSON.parse(new TextDecoder().decode(bytes)), url) : null;
+      if (v) {
+        const temFicha = !!(v.largura_cm || v.altura_cm || v.profundidade_cm);
+        p = {
+          nome: p.nome ?? v.nome,
+          preco_centavos: p.preco_centavos ?? v.preco_centavos,
+          imagem: p.imagem ?? v.imagem,
+          // A ficha é mais confiável que caçar medidas no texto da página.
+          largura_cm: temFicha ? v.largura_cm : p.largura_cm,
+          altura_cm: temFicha ? v.altura_cm : p.altura_cm,
+          profundidade_cm: temFicha ? v.profundidade_cm : p.profundidade_cm,
+        };
+      }
+    } catch {
+      /* não é VTEX, ou a consulta está fechada: segue com o que tem */
+    }
+  }
+  // Loja que não deixa ler: o nome vem do próprio link.
+  let nomeDoLink = false;
+  if (!p.nome) {
+    p = { ...p, nome: nomeDoEndereco(url) };
+    nomeDoLink = !!p.nome;
+  }
+  if (!p.nome && !p.preco_centavos && !p.imagem) {
+    throw new Erro(422, erroDaLoja ||
+      'Não achei os dados do produto nessa página. Algumas lojas só mostram para navegador de verdade; preencha à mão.', 'link');
+  }
+  const aviso = bloqueada || (nomeDoLink && erroDaLoja)
+    ? `${nomeDaLoja(url)} não deixa o app ler a página (bloqueia leitura automática). Peguei o nome pelo link; preço e medidas, preencham à mão.`
+    : nomeDoLink ? 'Não achei os dados nessa página; peguei o nome pelo link.' : null;
+  return json({ ...p, link: url.href, aviso, nome_do_link: nomeDoLink });
 }
 
 /** A foto do produto passa por aqui para o app poder recortar o fundo (sem isso, o navegador bloqueia). */
@@ -856,7 +909,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
 
   const email = await quemEsta(env, ctx, req);
 
-  if (recurso === 'eu' && m === 'GET') return json({ email, porSenha: !ctx.access });
+  // financas: a porta para o Nossas Finanças está ligada (wrangler.jsonc → services)?
+  if (recurso === 'eu' && m === 'GET') return json({ email, porSenha: !ctx.access, financas: !!env.FINANCAS });
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {

@@ -53,6 +53,9 @@ Em **Ajustes → Medidas reais da planta**:
 
 ## 4. Lançar de verdade no Nossas Finanças (5 min)
 
+> **Pulem este passo por enquanto**: a ligação com o Nossas Finanças foi
+> desligada em 07/12/2026. Quando religar, o passo volta a valer.
+
 Escolham uma compra **real** que já fizeram para o apartamento.
 
 - [ ] Na lista, marquem o item como comprado, com **"Lançar também no Nossas
@@ -67,6 +70,34 @@ Escolham uma compra **real** que já fizeram para o apartamento.
       propósito: dinheiro só se mexe no Nossas Finanças). O aviso diz isso.
 
 Se der erro, o texto do aviso importa: mandem o print.
+
+## 4b. Eletros dentro dos armários (2 min)
+
+- [ ] Na cozinha, abram o **Armário de eletros e formas** (embaixo do forno):
+      liquidificador, air fryer e afins da lista aparecem lá, não em cima da
+      bancada.
+- [ ] Abram um item, escolham outro lugar em **"Onde guardar na maquete"** e
+      salvem: ele muda de armário na maquete.
+
+## 4c. Começar pelo link (5 min)
+
+- [ ] **Novo item** → colem o link de um produto da **Brastemp, Consul ou
+      Electrolux**, sem apertar nada: em 1 ou 2 segundos aparecem nome,
+      preço, foto, medidas, o cômodo certo e "Pode ser presente" marcado.
+- [ ] Colem um link do **Mercado Livre** (ou Magalu, Amazon): aparece o aviso
+      em dourado dizendo que a loja bloqueia, com o nome tirado do link.
+      Preço e medidas, à mão.
+- [ ] No **Android**, com o app instalado na tela inicial: no app ou site da
+      loja, **Compartilhar → nosso ap.** Abre o Novo item já lendo. (Se o
+      nosso ap. não aparecer na lista, desinstalem e instalem de novo: o
+      celular só lê o "Compartilhar" na instalação.)
+- [ ] Anotem as lojas que vocês mais usam e o que veio de cada uma:
+
+| Loja | Nome | Preço | Foto | Medidas |
+|---|---|---|---|---|
+| | | | | |
+| | | | | |
+| | | | | |
 
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 
