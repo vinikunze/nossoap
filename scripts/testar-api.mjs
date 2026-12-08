@@ -361,5 +361,23 @@ conferir('apaga itens', !fim.dados.itens.some((i) => i.id === id), fim.dados.ite
 conferir('apagar o item apaga a posição dele', !fim.dados.layout.some((l) => l.chave === `item:${padrao.dados.id}`), fim.dados.layout);
 conferir('posição do sofá apagada', !fim.dados.layout.some((l) => l.chave === 'peca:sala:sofa'), fim.dados.layout);
 
+// ---------- planejados editados (projeto) ----------
+const armario = { id: 'n1', nome: 'Armário de teste', tipo: 'porta', frente: 'z+', ret: { x: 0.5, z: 0.5, w: 0.6, d: 0.58 }, y: 0.1, h: 0.76, prateleiras: 1, tampo: true };
+const salvo = await pedir('PUT', 'projeto', { cozinha: { modulos: [armario], pecas: {} } });
+conferir('salva o projeto da cozinha', salvo.status === 200 && salvo.dados?.projeto?.cozinha?.modulos?.[0]?.nome === 'Armário de teste', salvo);
+const lido = await pedir('GET', 'dados');
+conferir('o projeto volta em /api/dados', lido.dados?.projeto?.cozinha?.modulos?.length === 1, lido.dados?.projeto);
+const ruins = [
+  ['cômodo inventado', { garagem: { modulos: [], pecas: {} } }],
+  ['tipo inventado', { cozinha: { modulos: [{ ...armario, tipo: 'cofre' }], pecas: {} } }],
+  ['altura absurda', { cozinha: { modulos: [{ ...armario, h: 9 }], pecas: {} } }],
+  ['id repetido', { cozinha: { modulos: [armario, armario], pecas: {} } }],
+  ['nome vazio', { cozinha: { modulos: [{ ...armario, nome: '  ' }], pecas: {} } }],
+];
+for (const [nome, corpo] of ruins) conferir(`projeto: recusa ${nome} (400)`, (await pedir('PUT', 'projeto', corpo)).status === 400);
+conferir('projeto recusado não apaga o salvo', (await pedir('GET', 'dados')).dados?.projeto?.cozinha?.modulos?.length === 1);
+const limpo = await pedir('PUT', 'projeto', {});
+conferir('voltar ao original apaga o projeto', limpo.status === 200 && !(await pedir('GET', 'dados')).dados?.projeto?.cozinha, limpo);
+
 console.log(`\n${ok} ok, ${falhou} falharam`);
 process.exit(falhou ? 1 : 0);

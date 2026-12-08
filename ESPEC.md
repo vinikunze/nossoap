@@ -372,6 +372,40 @@ coisas caibam nos móveis planejados, mas sem ferir o projeto."
 - As folgas (5 cm na geladeira, 5,6 no forno, 10 no cooktop) são estimativas.
   Cada fabricante pede uma no manual de instalação; o marceneiro confere.
 
+## Editar os planejados (pedido do Vini, 08/12/2026)
+
+"Quero mudar a cozinha, os móveis planejados, como se fosse um reviti: mudar
+armário, adicionar alguma coisinha, um armário novo, de um jeito simples."
+
+- **Onde**: na maquete de um cômodo, botão **Planejados** na barra. A
+  maquete fica em modo de edição e aparece um painel embaixo.
+- **Mudar um armário**: tocar nele (fica com contorno dourado). No painel:
+  nome; tipo (porta, gaveta ou aberto); largura, profundidade, altura e
+  altura do chão até a base, em cm; prateleiras; lado da dobradiça; tampo de
+  pedra. Botões: **← 5 cm / 5 cm →** (lados de quem olha o armário de
+  frente), **Girar**, **Duplicar** e **Apagar**.
+- **Mudar de lugar**: arrastar o armário na maquete. Perto de uma parede
+  (35 cm), ele encosta, vira de frente para o cômodo e emenda no vizinho se
+  estiver a até 4 cm. Longe de parede, fica solto (vira ilha), sempre dentro
+  do cômodo.
+- **Armário novo**: com nada selecionado, o painel lista seis modelos:
+  armário de baixo, gaveteiro, aéreo, alto (despensa), nicho aberto e
+  bancada. Ele nasce no meio do cômodo, para arrastar até a parede certa.
+- **Desfazer** (até 30 passos) e **Voltar ao projeto original**, que apaga
+  tudo o que foi mudado naquele cômodo.
+- **Sobreposição**: quando um armário entra em outro, ou num eletro fixo,
+  aparece um aviso vermelho dizendo quais. O app não impede, porque às vezes
+  o desenho está no meio do caminho.
+- **Fica salvo para os dois** no servidor, por cômodo.
+- **Regra importante**: no primeiro toque, o cômodo é "congelado" como está
+  na tela, já com os ajustes aos eletros. A partir daí, **o ajuste
+  automático aos eletros para naquele cômodo**: quem desenha são vocês. O
+  formulário do item passa a conferir se o eletro cabe nos planejados que
+  vocês desenharam. "Voltar ao projeto original" liga o ajuste de novo.
+- **Limites**: as peças fixas do desenho (tampo da pia, nicho do micro) não
+  se editam por aqui. Armário novo não tem divisões nomeadas como os
+  originais: para guardar coisas nele, usem o "Onde guardar" do item.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero

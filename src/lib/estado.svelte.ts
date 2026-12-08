@@ -3,7 +3,8 @@
 
 import type { Comodo, Item, Layout, Opcao, Preco, Reserva } from '../../shared/tipos';
 import { api } from './api';
-import { aplicarMedidas, type AvisoMedida, type MedidasReais } from '../../shared/planta';
+import { aplicarMedidas, area, type Area, type AreaId, type AvisoMedida, type MedidasReais } from '../../shared/planta';
+import { comProjeto, type Projeto, type ProjetoArea } from '../../shared/projeto';
 
 class Estado {
   email = $state('');
@@ -25,6 +26,8 @@ class Estado {
   medidas = $state<MedidasReais | null>(null);
   /** Medidas que não bateram com os vizinhos. */
   avisosMedidas = $state<AvisoMedida[]>([]);
+  /** Planejados que vocês desenharam, por cômodo (shared/projeto.ts). */
+  projeto = $state<Projeto>({});
   /** Muda a cada aplicarMedidas: quem desenha a planta redesenha. */
   versaoPlanta = $state(0);
 
@@ -59,6 +62,32 @@ class Estado {
     this.precos = dados.precos ?? [];
     this.reservas = dados.reservas ?? [];
     this.trocarMedidas(dados.medidas ?? null);
+    this.projeto = dados.projeto ?? {};
+  }
+
+  /** O lugar da planta com os planejados de vocês (se desenharam). */
+  areaDe(id: string | null | undefined): Area | undefined {
+    const a = area(id);
+    return a && comProjeto(a, this.projeto[a.id]);
+  }
+
+  private filaProjeto: Promise<unknown> = Promise.resolve();
+
+  /** Troca os planejados de um cômodo (null = volta ao projeto original). Na tela na hora; se o servidor recusar, volta. */
+  async salvarProjeto(id: AreaId, p: ProjetoArea | null) {
+    const antes = this.projeto;
+    const { [id]: _, ...resto } = this.projeto;
+    this.projeto = p ? { ...resto, [id]: p } : resto;
+    // Em fila: mexidas rápidas chegam ao servidor na ordem em que foram feitas.
+    const envio = $state.snapshot(this.projeto) as Projeto;
+    const vez = this.filaProjeto.then(() => api.salvarProjeto(envio));
+    this.filaProjeto = vez.catch(() => {});
+    try {
+      await vez;
+    } catch (e) {
+      this.projeto = antes;
+      this.erro(e);
+    }
   }
 
   trocarMedidas(m: MedidasReais | null) {

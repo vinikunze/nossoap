@@ -11,6 +11,7 @@ import {
   conferirSenha, falhasRecentes, bloqueado, registrarFalha, limparFalhas, abrirSessao, usuarioDaSessao, fecharSessao,
 } from './acesso';
 import { AREAS, LARGURA, FUNDO, type MedidasReais } from '../shared/planta';
+import { validarProjeto, type Projeto } from '../shared/projeto';
 import type { Prioridade } from '../shared/tipos';
 import { lerProduto, lerPreco, enderecoPublico, ehTelaDeBloqueio, slugVtex, lerVtex, nomeDoEndereco, nomeDaLoja, type Produto } from './link';
 
@@ -162,7 +163,9 @@ const agora = () => new Date().toISOString();
 function guardarEm(v: unknown, atual: string | null): string | null {
   if (v === undefined) return atual;
   if (v === null || v === '') return null;
-  if (typeof v !== 'string' || !AREAS.some((a) => a.modulos?.some((m) => m.id === v))) throw new Erro(400, 'Lugar para guardar inválido.');
+  // Também os armários novos que vocês desenharam (ids do projeto): um id que
+  // não existe mais só faz o item voltar ao automático na maquete.
+  if (typeof v !== 'string' || !/^[a-z0-9_]{1,24}$/.test(v)) throw new Erro(400, 'Lugar para guardar inválido.');
   return v;
 }
 
@@ -779,6 +782,39 @@ async function salvarMedidas(env: Env, req: Request): Promise<Response> {
   return json({ medidas: Object.keys(limpas).length ? limpas : null });
 }
 
+// ---------- planejados desenhados por vocês ----------
+// Tabela projeto (migração 0008): uma linha por cômodo, com o JSON de
+// shared/projeto.ts. Quem desenha é o navegador; aqui só se confere e guarda.
+
+function lerProjeto(linhas: { area: string; valor: string }[]): Projeto | null {
+  const p: Projeto = {};
+  for (const l of linhas) {
+    try {
+      p[l.area as keyof Projeto] = JSON.parse(l.valor);
+    } catch { /* linha estragada: o cômodo volta ao original */ }
+  }
+  return Object.keys(p).length ? p : null;
+}
+
+async function salvarProjeto(env: Env, req: Request): Promise<Response> {
+  const texto = await req.text();
+  if (texto.length > 400_000) throw new Erro(413, 'Projeto grande demais.');
+  let limpo: Projeto;
+  try {
+    limpo = validarProjeto(JSON.parse(texto));
+  } catch (e) {
+    throw new Erro(400, e instanceof SyntaxError ? 'Corpo da requisição inválido.' : (e as Error).message);
+  }
+  // O projeto inteiro de uma vez: cômodo que não veio volta ao original.
+  const quando = agora();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM projeto'),
+    ...Object.entries(limpo).map(([area, p]) =>
+      env.DB.prepare('INSERT INTO projeto (area, valor, atualizado_em) VALUES (?, ?, ?)').bind(area, JSON.stringify(p), quando)),
+  ]);
+  return json({ projeto: Object.keys(limpo).length ? limpo : null });
+}
+
 async function salvarLayout(env: Env, req: Request): Promise<Response> {
   const b = await corpo(req);
   if (typeof b.chave !== 'string' || !CHAVE_LAYOUT.test(b.chave)) throw new Erro(400, 'Móvel inválido.');
@@ -914,7 +950,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
 
   // Tudo de uma vez: a lista inteira cabe numa resposta pequena.
   if (recurso === 'dados' && m === 'GET') {
-    const [comodos, itens, layout, opcoes, precos, reservas, medidas] = await env.DB.batch([
+    const [comodos, itens, layout, opcoes, precos, reservas, medidas, projeto] = await env.DB.batch([
       env.DB.prepare(`SELECT ${CAMPOS_COMODO} FROM comodos ORDER BY ordem, nome`),
       env.DB.prepare(`SELECT ${CAMPOS_ITEM} FROM itens ORDER BY id LIMIT 5000`),
       env.DB.prepare('SELECT chave, area, x, z, rot FROM layout'),
@@ -922,6 +958,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
       env.DB.prepare('SELECT item_id, opcao_id, preco_centavos, lido_em FROM precos ORDER BY id LIMIT 20000'),
       env.DB.prepare(`SELECT ${CAMPOS_RESERVA} FROM reservas`),
       env.DB.prepare(`SELECT valor FROM ajustes WHERE chave = 'medidas'`),
+      env.DB.prepare('SELECT area, valor FROM projeto'),
     ]);
     // Depois de responder, confere o preço de até 2 links antigos.
     ctx.waitUntil?.(conferirAntigos(env, 2).catch((e) => console.error('preços', e)));
@@ -929,6 +966,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
       comodos: comodos.results, itens: itens.results, layout: layout.results, opcoes: opcoes.results,
       precos: precos.results, reservas: reservas.results,
       medidas: lerMedidas((medidas.results[0] as { valor?: string } | undefined)?.valor),
+      projeto: lerProjeto(projeto.results as { area: string; valor: string }[]),
     });
   }
 
@@ -1010,6 +1048,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext & AccessCtx): P
     }
   }
   if (recurso === 'medidas' && !param && m === 'PUT') return salvarMedidas(env, req);
+  if (recurso === 'projeto' && !param && m === 'PUT') return salvarProjeto(env, req);
   if (recurso === 'link-imagem' && m === 'GET') return imagemDoLink(url);
 
   if (recurso === 'layout') {
