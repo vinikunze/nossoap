@@ -3,8 +3,9 @@
   // repassa a lista a cada mudança: marcar um item como comprado deixa o
   // móvel sólido na hora.
   import { onMount } from 'svelte';
-  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler, PencilRuler } from '@lucide/svelte';
+  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler, PencilRuler, Footprints } from '@lucide/svelte';
   import EditorPlanejados from './EditorPlanejados.svelte';
+  import Passeio from './Passeio.svelte';
   import type { AreaId, Conflito, Ajuste } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
@@ -29,6 +30,8 @@
     if (arrumando) medindo = editando = false;
     planta?.arrumar(arrumando);
   }
+  // Passeio em 1ª pessoa, em tela cheia (Passeio.svelte).
+  let passeando = $state(false);
   // Editar os planejados: mudar, criar e apagar armários (EditorPlanejados).
   let editando = $state(false);
   let moduloEscolhido = $state<ModuloEscolhido | null>(null);
@@ -178,6 +181,12 @@
     <p class="aviso3d">Montando a maquete…</p>
   {:else if situacao === 'sem3d'}
     <p class="aviso3d">Este aparelho não conseguiu desenhar em 3D. A lista funciona normalmente.</p>
+  {/if}
+  {#if situacao === 'pronta' && !arrumando && !editando && !medindo}
+    <button class="passear" onclick={() => (passeando = true)}><Footprints size={16} /> Passear por dentro</button>
+  {/if}
+  {#if passeando}
+    <Passeio {infos} inicio={modo === 'geral' ? undefined : modo} aoFechar={() => (passeando = false)} />
   {/if}
   {#if moduloAberto && !arrumando}
     <!-- Sair da gaveta: sempre à vista, em cima da maquete. Tocar no chão ou Esc também fecha. -->
@@ -583,6 +592,27 @@
   }
   .palco :global(.rotulo3d.entrada3d) { background: var(--dourado-claro); color: var(--marinho-forte); font-weight: var(--fw-bold); pointer-events: none; }
     .palco :global(.rotulo3d:disabled) { background: rgb(255 255 255 / 0.9); color: var(--texto-3); box-shadow: none; cursor: default; }
+  .passear {
+    position: absolute;
+    right: var(--esp-3);
+    top: calc(clamp(260px, 42vh, 420px) - 52px);
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 var(--esp-3);
+    border-radius: 999px;
+    border: 1px solid var(--marinho);
+    background: var(--marinho);
+    color: #fff;
+    font-size: var(--fs-200);
+    font-weight: var(--fw-semi);
+    box-shadow: 0 6px 18px rgb(20 33 61 / 0.2);
+  }
+  .passear :global(svg) { color: var(--dourado-claro); }
+  .geral .passear { top: calc(clamp(300px, 52vh, 520px) - 52px); }
+  @media (max-width: 700px) { .geral .passear { top: calc(clamp(380px, 62vh, 560px) - 52px); } }
   .palco :global(.dica3d) {
     position: absolute;
     top: 0;

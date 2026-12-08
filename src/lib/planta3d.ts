@@ -2283,7 +2283,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   }
 
   function mudarZoom(fator: number) {
-    camera.fov = THREE.MathUtils.clamp(camera.fov * fator, 30, 80);
+    camera.fov = THREE.MathUtils.clamp(camera.fov * fator, 30, 90);
     camera.updateProjectionMatrix();
     pedirQuadro();
   }
@@ -2356,7 +2356,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   if (passeio) {
     controles.enabled = false;
     tela.style.touchAction = 'none';
-    camera.fov = 70;
+    // Celular em pé: com 70° na vertical sobravam uns 45° na horizontal e a
+    // cozinha virava dois armários e um cooktop. 85° dá uns 57° de lado.
+    camera.fov = host.clientWidth < host.clientHeight ? 85 : 70;
     camera.near = 0.05;
     camera.updateProjectionMatrix();
     tela.addEventListener('pointerdown', aoApertarPasseio);

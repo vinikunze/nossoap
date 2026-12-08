@@ -406,6 +406,33 @@ armário, adicionar alguma coisinha, um armário novo, de um jeito simples."
   se editam por aqui. Armário novo não tem divisões nomeadas como os
   originais: para guardar coisas nele, usem o "Onde guardar" do item.
 
+## Passeio em 1ª pessoa (pedido do Vini, 08/12/2026)
+
+"Um modo de visualização em 1ª pessoa, como o Google Street View, para
+andar dentro do ap."
+
+- **Onde**: botão **Passear por dentro**, na maquete geral e na de cada
+  cômodo. Abre em tela cheia, com a altura dos olhos a 1,60 m, teto e
+  paredes inteiras (2,80 m de pé-direito).
+- **Onde começa**: na sala, no banheiro e nos quartos, na porta, olhando
+  para dentro. Na cozinha e na lavanderia, 1,5 m na frente da parede dos
+  armários, de frente para eles. Na maquete geral, começa na entrada.
+- **Andar**: tocar no chão anda até lá, devagar, como no Street View.
+  Tocar numa parede anda até perto dela. Ninguém atravessa parede: o
+  caminho para antes. No computador, setas ou WASD também andam,
+  deslizando pela parede quando batem nela.
+- **Olhar**: arrastar para os lados e para cima ou para baixo. Dois dedos
+  (ou a rodinha) aproximam e afastam.
+- **Abrir**: tocar num armário mostra o que vai dentro dele, como na
+  maquete. Tocar num móvel abre o item.
+- **Pular de cômodo**: a fileira de botões embaixo (Cozinha, Lavanderia,
+  Sala...) leva direto para a porta de cada um. Em cima, o nome do cômodo
+  onde vocês estão.
+- No celular em pé, o ângulo de visão é mais aberto (85° na vertical),
+  senão só caberiam dois armários na tela.
+- **Limites**: dá para atravessar móveis soltos (sofá, mesa); só as paredes
+  seguram. Sem portas de verdade: o vão da porta é aberto.
+
 ## Conta e instalação
 
 - Login pelo **Cloudflare Access**, com **código por e-mail** (zero
