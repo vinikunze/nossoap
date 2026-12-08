@@ -9,7 +9,7 @@
   import { area, type Area, type AreaId, type Frente, type Ret, type TipoModulo } from '../../shared/planta';
   import {
     comecarProjeto, editar, apagar, girar, duplicar, adicionar, porNoLugar, medidasDe, andar as andarColuna,
-    ehPeca, pecasTiradas, porDeVolta, formarQuina, separarQuina, MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
+    ehPeca, pecasTiradas, porDeVolta, formarQuina, separarQuina, encaixarTudo, sobrepostos, comProjeto, MODELOS_NOVOS, type ProjetoArea, type ModeloNovo, type Mudanca,
   } from '../../shared/projeto';
   import { estado } from './estado.svelte';
   import type { ModuloEscolhido, Planta } from './planta3d';
@@ -97,7 +97,9 @@
     }
     mexer({ [campo]: v });
   }
-  const mexer = (mud: Mudanca) => mudar((a, p) => editar(a, p, id, mud), id);
+  /** Geladeira, forno, máquina: os armários não entram neles. */
+  const eletros = (ids: string[] = [id]) => planta?.obstaculos(ids) ?? [];
+  const mexer = (mud: Mudanca) => mudar((a, p) => editar(a, p, id, mud, eletros()), id);
 
   function nomear() {
     const n = campos.nome.trim().replace(/\s+/g, ' ');
@@ -109,7 +111,11 @@
   }
 
   /** Anda 5 cm para a direita (+1) ou esquerda (−1) de quem olha o armário de frente. */
-  const andar = (sentido: 1 | -1) => mudar((a, p) => andarColuna(a, p, id, sentido), id);
+  const andar = (sentido: 1 | -1) => mudar((a, p) => {
+    const q = andarColuna(a, p, id, sentido, eletros());
+    if (q === p) estado.avisar('Não dá para andar mais para esse lado: encostou no vizinho ou na parede.');
+    return q;
+  }, id);
 
   // Peça da obra (tampo, torre, rodapé, cuba): sem tipo, porta nem nome; sai em vez de apagar.
   const fixa = $derived(!!m && ehPeca(m.id));
@@ -118,7 +124,7 @@
   function novo(modelo: ModeloNovo) {
     let novoId = '';
     mudar((a, p) => {
-      const r = adicionar(a, p, modelo);
+      const r = adicionar(a, p, modelo, Date.now(), eletros([]));
       novoId = r.id;
       return r.projeto;
     }, () => novoId);
@@ -127,10 +133,31 @@
   function copiar() {
     let novoId = '';
     mudar((a, p) => {
-      const r = duplicar(a, p, id);
+      const r = duplicar(a, p, id, Date.now(), eletros([]));
       novoId = r.id;
       return r.projeto;
     }, () => novoId);
+  }
+
+  // Projeto salvo antes de existir a regra de não invadir: um toque arruma
+  // o cômodo inteiro (encaixarTudo) e dá para desfazer.
+  const invasoes = $derived.by(() => {
+    const p = estado.projeto[modo];
+    const a = area(modo);
+    return p && a ? sobrepostos(comProjeto(a, $state.snapshot(p) as ProjetoArea)).length : 0;
+  });
+
+  function encaixarOsArmarios() {
+    let mudaram = 0;
+    mudar((a, p) => {
+      const r = encaixarTudo(a, p, eletros([]));
+      mudaram = r.mudaram;
+      return r.projeto;
+    }, null).then(() => {
+      estado.avisar(mudaram
+        ? 'Pronto: nenhum armário entra em outro. Os que estavam na quina viraram armário de quina. Dá para desfazer.'
+        : 'Nada para mudar: não achei como encaixar sem invadir.');
+    });
   }
 
   const TIPOS: { id: TipoModulo; nome: string }[] = [
@@ -144,6 +171,12 @@
 </script>
 
 <section class="editor" aria-label="Planejados de {nomeComodo}">
+  {#if invasoes}
+    <div class="invasao" role="status">
+      <p><b>{invasoes === 1 ? 'Um armário está entrando' : `${invasoes} armários estão entrando`} em outro.</b> Foram colocados antes desta regra. Um toque encaixa todos: cada um vai para o vão livre do lado (ou encolhe para caber), e os da quina viram armário de quina.</p>
+      <button onclick={encaixarOsArmarios}>Encaixar tudo</button>
+    </div>
+  {/if}
   {#if m}
     <header>
       <div>
@@ -207,7 +240,7 @@
       {:else}
       <button onclick={() => andar(-1)} aria-label="Andar 5 cm para a esquerda"><ArrowLeft size={16} /> 5 cm</button>
       <button onclick={() => andar(1)} aria-label="Andar 5 cm para a direita">5 cm <ArrowRight size={16} /></button>
-      <button onclick={() => mudar((a, p) => girar(a, p, id), id)}><RotateCw size={16} /> Girar</button>
+      <button onclick={() => mudar((a, p) => girar(a, p, id, eletros()), id)}><RotateCw size={16} /> Girar</button>
       {#if fixa}
         <button class="perigo" onclick={() => mudar((_, p) => apagar(p, id), null)}><LogOut size={16} /> Tirar</button>
       {:else}
@@ -216,7 +249,7 @@
       {/if}
       {/if}
     </div>
-    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho; se bater em outro armário, escorrega para o vão livre ao lado; na quina, encostado no vizinho da outra parede, os dois viram um armário de quina. O que está dentro (forno na torre, cooktop no tampo) vai junto.</small>
+    <small>Os lados são de quem olha o armário de frente. Arrastem na maquete para mudar de parede: perto dela, ele encosta e emenda no vizinho; se bater em outro armário, escorrega para o vão livre ao lado (ou encolhe para caber), e nada entra em nada: nem andando 5 cm, nem mudando a largura; na quina, chegando até 6 cm do vizinho da outra parede, os dois viram um armário de quina, com a altura e o tampo da fileira. O que está dentro (forno na torre, cooktop no tampo) vai junto.</small>
   {:else}
     <h3>Planejados {nomeComodo.startsWith('cozinha') ? 'da' : 'de'} {nomeComodo}</h3>
     <p>Toquem num armário ou numa peça da maquete (tampo, torre do forno, rodapé, cuba) para mudar medida ou lugar. Para um armário novo:</p>
@@ -249,6 +282,10 @@
 
 <style>
   .nota { color: var(--texto-3); font-size: var(--fs-200); }
+  .invasao { display: flex; flex-wrap: wrap; align-items: center; gap: var(--esp-2) var(--esp-3); padding: var(--esp-3); border-radius: var(--r-2); border: 1px solid var(--vermelho); background: var(--superficie-2); }
+  .invasao p { flex: 1 1 240px; }
+  .invasao b { color: var(--vermelho); font-weight: var(--fw-semi); }
+  .invasao button { min-height: 40px; padding: 0 var(--esp-4); border: 0; border-radius: 999px; background: var(--marinho); color: #fff; font-size: var(--fs-200); font-weight: var(--fw-semi); }
   .tiradas { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--esp-2) var(--esp-3); font-size: var(--fs-200); }
   .tiradas em { color: var(--texto-3); font-style: normal; }
   .tiradas button { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 var(--esp-3); border-radius: 999px; border: 1px solid var(--borda); background: var(--superficie); color: var(--marinho-forte); font-weight: var(--fw-semi); }

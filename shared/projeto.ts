@@ -251,7 +251,7 @@ export function prenderDentro(a: Area, r: Ret): Ret {
 }
 
 /** Edita um armário. Largura e profundidade valem para a coluna inteira e não atravessam a parede. */
-export function editar(a: Area, p: ProjetoArea, id: string, mud: Mudanca): ProjetoArea {
+export function editar(a: Area, p: ProjetoArea, id: string, mud: Mudanca, outros: Outro[] = []): ProjetoArea {
   const lista = todos(a, p);
   const coluna = new Set(pilha(lista, id));
   const { largura, profundidade, altura, chao, ...resto } = mud;
@@ -284,6 +284,14 @@ export function editar(a: Area, p: ProjetoArea, id: string, mud: Mudanca): Proje
     }
     if (m.id === id) n = comMedidas(n, { altura, chao });
     if (n !== m) out = gravarPeca(a, out, n);
+  }
+  // Mais largo do que o vão: escorrega até o quanto cresceu; se nem assim
+  // cabe, fica com a largura do vão (não entra no vizinho).
+  const antes = lista.find((m) => m.id === id);
+  if (antes && !antes.quina && (largura !== undefined || profundidade !== undefined)) {
+    const depois = todos(a, out).find((m) => m.id === id);
+    const cresceu = depois ? Math.max(Math.abs(depois.ret.w - antes.ret.w), Math.abs(depois.ret.d - antes.ret.d)) : 0;
+    out = assentar(a, out, id, outros, cresceu + 0.005, false);
   }
   return out;
 }
@@ -318,7 +326,7 @@ const IMA_VIZINHO = 0.04;
 export function encaixar(
   a: Area, mods: Modulo[], ids: string[], cx: number, cz: number,
   /** Outras coisas que ocupam lugar (os eletros: geladeira, forno, máquina). */
-  outros: { ret: Ret; y: number; h: number }[] = [],
+  outros: Outro[] = [],
 ): { frente: Frente; ret: Ret; parede: boolean } {
   const m = mods.find((x) => x.id === ids[0])!;
   const larg = deLado(m.frente) ? m.ret.d : m.ret.w;
@@ -335,14 +343,14 @@ export function encaixar(
   const frente = parede ? perto.frente : m.frente;
   let ret = pegada(frente, larg, prof, parede ? perto.cx : cx, parede ? perto.cz : cz);
   ret = prenderDentro(a, ret);
+  const fora = new Set(ids);
+  const col = mods.filter((o) => fora.has(o.id));
   if (parede) {
     // Emenda no vizinho da mesma parede (ou no canto).
     const eixoX = !deLado(frente);
     const ini = eixoX ? ret.x : ret.z;
     const tam = eixoX ? ret.w : ret.d;
     const bordas = [eixoX ? x0 : z0, eixoX ? x1 : z1];
-    const fora = new Set(ids);
-    const col = mods.filter((o) => fora.has(o.id));
     for (const o of mods) {
       if (fora.has(o.id) || o.frente !== frente) continue;
       bordas.push(eixoX ? o.ret.x : o.ret.z, eixoX ? o.ret.x + o.ret.w : o.ret.z + o.ret.d);
@@ -359,33 +367,216 @@ export function encaixar(
     // para o vão livre mais perto; se nenhum vão cabe, encolhe para o vão
     // (pedido do Vini em 08/12/2026: "em vez de um entrar para dentro do
     // outro, eles se ajustassem").
-    const [y0, y1] = faixa(col);
+  }
+  ret = semInvadir(a, frente, ret, faixa(col), blocosDe(mods, fora, outros), { parede });
+  return { frente, ret, parede };
+}
+
+
+// ---------- nenhum armário entra em outro (pedido do Vini em 08/12/2026) ----------
+//
+// "Eu queria que isso não invadisse, que fosse encaixando." Vale para tudo o
+// que mexe num armário: arrastar, andar 5 cm, mudar largura, girar, duplicar.
+// Na parede, ele anda só ao longo dela (vaoLivre). Solto (ilha, península),
+// sai de cima do outro pelo menor caminho e encosta no vizinho que estiver a
+// menos de 8 cm, alinhando a ponta com a dele.
+
+/** Um pedaço de chão ocupado, de y0 a y1 de altura. */
+export type Bloco = { ret: Ret; y0: number; y1: number };
+/** O que não é armário e ocupa lugar (geladeira, forno, máquina), vindo da maquete. */
+export type Outro = { ret: Ret; y: number; h: number };
+
+/** Não ocupa lugar de armário: o rodapé da obra (fica embaixo deles) e o que é fino (cuba, cooktop, tampo da obra). */
+const naoBarra = (o: Modulo) => o.id === PREFIXO_PECA + 'rodape' || o.h < 0.05 || (o.tipo === 'superficie' && !o.tampo);
+
+/** Tudo o que ocupa lugar no cômodo, menos a coluna que está mexendo. */
+export function blocosDe(lista: Modulo[], fora: Set<string>, outros: Outro[] = []): Bloco[] {
+  const out: Bloco[] = [];
+  for (const o of lista) {
+    if (fora.has(o.id) || naoBarra(o)) continue;
+    const [y0, y1] = alturas(o);
+    for (const ret of pegadas(o)) out.push({ ret, y0, y1 });
+  }
+  // O forno dentro da torre, o cooktop no tampo: vão junto, não barram.
+  const col = lista.filter((o) => fora.has(o.id)).map((o) => o.ret);
+  const dentro = (r: Ret) => col.some((c) => r.x >= c.x - 0.02 && r.z >= c.z - 0.02 && r.x + r.w <= c.x + c.w + 0.02 && r.z + r.d <= c.z + c.d + 0.02);
+  for (const o of outros) if (!dentro(o.ret)) out.push({ ret: o.ret, y0: o.y, y1: o.y + o.h });
+  return out;
+}
+
+const cruzaRet = (a: Ret, b: Ret, folga = 0.02) =>
+  Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > folga && Math.min(a.z + a.d, b.z + b.d) - Math.max(a.z, b.z) > folga;
+
+/** Encosta no vizinho solto a menos disto. */
+const IMA_SOLTO = 0.08;
+
+/**
+ * O lugar mais perto de ret em que a coluna (de y0 a y1 de altura) não
+ * invade nenhum bloco. Na parede, só ao longo dela (e encolhe até 20 cm se
+ * nenhum vão couber). Solta, sai pelo menor empurrão e encosta no vizinho.
+ * longe: o máximo que pode pular para achar um vão inteiro (ao mudar a
+ * largura, prefere encolher a pular para outro canto da parede).
+ */
+export function semInvadir(
+  a: Area, frente: Frente, ret: Ret, [y0, y1]: [number, number], todosBlocos: Bloco[],
+  { parede, longe = Infinity, imas = true }: { parede: boolean; longe?: number; imas?: boolean },
+): Ret {
+  const bl = todosBlocos.filter((b) => Math.min(y1, b.y1) - Math.max(y0, b.y0) > 0.02);
+  const { x0, x1, z0, z1 } = interior(a);
+  if (parede) {
+    const eixoX = !deLado(frente);
     const banda = eixoX ? [ret.z, ret.z + ret.d] : [ret.x, ret.x + ret.w];
     const bloqueios: [number, number][] = [];
-    for (const o of mods) {
-      if (fora.has(o.id)) continue;
-      const [oy0, oy1] = alturas(o);
-      if (Math.min(y1, oy1) - Math.max(y0, oy0) <= 0.02) continue;
-      for (const r of pegadas(o)) {
-        const ob = eixoX ? [r.z, r.z + r.d] : [r.x, r.x + r.w];
-        if (Math.min(banda[1], ob[1]) - Math.max(banda[0], ob[0]) <= 0.02) continue;
-        bloqueios.push(eixoX ? [r.x, r.x + r.w] : [r.z, r.z + r.d]);
-      }
-    }
-    for (const o of outros) {
-      if (Math.min(y1, o.y + o.h) - Math.max(y0, o.y) <= 0.02) continue;
-      const r = o.ret;
+    for (const b of bl) {
+      const r = b.ret;
       const ob = eixoX ? [r.z, r.z + r.d] : [r.x, r.x + r.w];
       if (Math.min(banda[1], ob[1]) - Math.max(banda[0], ob[0]) <= 0.02) continue;
       bloqueios.push(eixoX ? [r.x, r.x + r.w] : [r.z, r.z + r.d]);
     }
-    const vao = vaoLivre(bloqueios, eixoX ? x0 : z0, eixoX ? x1 : z1, eixoX ? ret.x : ret.z, eixoX ? ret.w : ret.d);
-    if (vao) {
-      if (eixoX) ret = { ...ret, x: arred(vao.ini), w: arred(vao.tam) };
-      else ret = { ...ret, z: arred(vao.ini), d: arred(vao.tam) };
-    }
+    const vao = vaoLivre(bloqueios, eixoX ? x0 : z0, eixoX ? x1 : z1, eixoX ? ret.x : ret.z, eixoX ? ret.w : ret.d, longe);
+    if (!vao) return ret;
+    return eixoX ? { ...ret, x: arred(vao.ini), w: arred(vao.tam) } : { ...ret, z: arred(vao.ini), d: arred(vao.tam) };
   }
-  return { frente, ret, parede };
+  // Solto.
+  const dentro = (r: Ret) => r.x >= x0 - 0.001 && r.x + r.w <= x1 + 0.001 && r.z >= z0 - 0.001 && r.z + r.d <= z1 + 0.001;
+  const livre = (r: Ret) => dentro(r) && !bl.some((b) => cruzaRet(r, b.ret));
+  let r = { ...ret };
+  for (let i = 0; i < 6 && !livre(r); i++) {
+    const b = bl.find((b) => cruzaRet(r, b.ret));
+    if (!b) break;
+    const ops = [
+      [b.ret.x - (r.x + r.w), 0], [b.ret.x + b.ret.w - r.x, 0],
+      [0, b.ret.z - (r.z + r.d)], [0, b.ret.z + b.ret.d - r.z],
+    ].map(([dx, dz]) => ({ ...r, x: r.x + dx, z: r.z + dz })).filter(dentro)
+      .sort((p, q) => Math.hypot(p.x - r.x, p.z - r.z) - Math.hypot(q.x - r.x, q.z - r.z));
+    if (!ops.length) break;
+    r = ops[0];
+  }
+  if (!livre(r)) {
+    // Em volta, de 5 em 5 cm, até 1,5 m.
+    let achou: Ret | null = null;
+    for (let k = 1; k <= 30 && !achou; k++) {
+      let dist = Infinity;
+      for (let i = -k; i <= k; i++) {
+        for (const [dx, dz] of [[i, -k], [i, k], [-k, i], [k, i]]) {
+          const c = { ...ret, x: ret.x + dx * 0.05, z: ret.z + dz * 0.05 };
+          if (Math.hypot(dx, dz) < dist && livre(c)) [achou, dist] = [c, Math.hypot(dx, dz)];
+        }
+      }
+    }
+    if (!achou) return ret;
+    r = achou;
+  }
+  if (!imas) return { x: arred(r.x), z: arred(r.z), w: r.w, d: r.d };
+  // Encosta no vizinho perto, e alinha a ponta com a dele.
+  const tentar = (c: Ret) => (livre(c) ? c : null);
+  for (const eixo of ['x', 'z'] as const) {
+    let melhor: Ret | null = null, menor = IMA_SOLTO;
+    for (const b of bl) {
+      const o = b.ret;
+      const junto = eixo === 'x'
+        ? Math.min(r.z + r.d, o.z + o.d) - Math.max(r.z, o.z) > 0.02
+        : Math.min(r.x + r.w, o.x + o.w) - Math.max(r.x, o.x) > 0.02;
+      if (!junto) continue;
+      const vaos = eixo === 'x' ? [o.x - (r.x + r.w), -(r.x - (o.x + o.w))] : [o.z - (r.z + r.d), -(r.z - (o.z + o.d))];
+      for (const v of vaos) {
+        if (Math.abs(v) > 0.003 && Math.abs(v) < menor) {
+          const c = tentar(eixo === 'x' ? { ...r, x: r.x + v } : { ...r, z: r.z + v });
+          if (c) [melhor, menor] = [c, Math.abs(v)];
+        }
+      }
+    }
+    if (melhor) r = melhor;
+  }
+  for (const b of bl) {
+    const o = b.ret;
+    const encostaX = Math.abs(o.x - (r.x + r.w)) < 0.005 || Math.abs(r.x - (o.x + o.w)) < 0.005;
+    const encostaZ = Math.abs(o.z - (r.z + r.d)) < 0.005 || Math.abs(r.z - (o.z + o.d)) < 0.005;
+    const desl = encostaX ? [o.z - r.z, o.z + o.d - (r.z + r.d)] : encostaZ ? [o.x - r.x, o.x + o.w - (r.x + r.w)] : [];
+    const v = desl.filter((d) => Math.abs(d) > 0.003 && Math.abs(d) < IMA_SOLTO).sort((p, q) => Math.abs(p) - Math.abs(q))[0];
+    if (v === undefined) continue;
+    const c = tentar(encostaX ? { ...r, z: r.z + v } : { ...r, x: r.x + v });
+    if (c) r = c;
+  }
+  return { x: arred(r.x), z: arred(r.z), w: r.w, d: r.d };
+}
+
+/**
+ * Depois de mexer na coluna de id (andar, largura, girar, duplicar): se ela
+ * invade alguém, vai para o lugar livre mais perto (semInvadir).
+ */
+export function assentar(a: Area, p: ProjetoArea, id: string, outros: Outro[] = [], longe = Infinity, imas = true, coluna?: string[]): ProjetoArea {
+  const lista = todos(a, p);
+  const ids = coluna ?? pilha(lista, id);
+  const fora = new Set(ids);
+  const col = lista.filter((m) => fora.has(m.id));
+  const m = col[0];
+  if (!m || m.quina) return p;
+  const r = semInvadir(a, m.frente, m.ret, faixa(col), blocosDe(lista, fora, outros), { parede: costas(a, m), longe, imas });
+  if (r.x === m.ret.x && r.z === m.ret.z && r.w === m.ret.w && r.d === m.ret.d) return p;
+  return porNoLugar(a, p, ids, m.frente, r);
+}
+
+/**
+ * Arruma o cômodo inteiro (o que já estava salvo antes desta regra): os
+ * armários da obra e as peças ficam; os de vocês, do mais antigo ao mais
+ * novo, saem de cima do que já está no lugar. Depois forma as quinas.
+ * Devolve quantos armários mudaram.
+ */
+export function encaixarTudo(a: Area, p: ProjetoArea, outros: Outro[] = []): { projeto: ProjetoArea; mudaram: number } {
+  const originais = new Set((a.modulos ?? []).map((m) => m.id));
+  let out = p;
+  let mudaram = 0;
+  const feitos = new Set<string>();
+  // Primeiro os da obra; depois, dos de vocês, o que está no canto (vira a
+  // quina) e só então os outros, do mais antigo ao mais novo.
+  const peso = (m: Modulo) => (originais.has(m.id) ? 0 : noCanto(a, m) ? 1 : 2);
+  const ordem = [...p.modulos].sort((m, n) => peso(m) - peso(n) || (peso(m) ? (m.id < n.id ? -1 : m.id > n.id ? 1 : 0) : 0));
+  // Só valem como obstáculo o que já foi assentado (e as peças da obra).
+  for (const m0 of ordem) {
+    // Os da obra ficam onde estão (mesmo que vocês tenham mudado de lugar):
+    // quem sai do caminho são os que vocês criaram.
+    if (feitos.has(m0.id) || originais.has(m0.id)) continue;
+    const lista = todos(a, out);
+    const ids = pilha(lista, m0.id);
+    ids.forEach((i) => feitos.add(i));
+    const fora = new Set(ids);
+    const col = lista.filter((m) => fora.has(m.id));
+    const m = col[0];
+    if (!m || m.quina) continue;
+    const assentados = lista.filter((o) => ehPeca(o.id) || feitos.has(o.id) || originais.has(o.id));
+    // Arrumando o que já estava salvo, não pula para o outro lado da torre:
+    // anda no máximo 30 cm; se não couber, encolhe no vão em que está.
+    const r = semInvadir(a, m.frente, m.ret, faixa(col), blocosDe(assentados, fora, outros), { parede: costas(a, m), longe: 0.3 });
+    if (r.x === m.ret.x && r.z === m.ret.z && r.w === m.ret.w && r.d === m.ret.d) continue;
+    out = porNoLugar(a, out, ids, m.frente, r);
+    mudaram += ids.length;
+  }
+  for (let volta = 0; volta < 10; volta++) {
+    let formou = false;
+    for (const m of out.modulos) {
+      if (originais.has(m.id)) continue;
+      const q = formarQuina(a, out, [m.id]);
+      if (q.id) {
+        out = q.projeto;
+        mudaram++;
+        formou = true;
+        break;
+      }
+    }
+    if (!formou) break;
+  }
+  return { projeto: out, mudaram };
+}
+
+/** Encostado na parede e com uma ponta (até 6 cm) no canto do cômodo. */
+function noCanto(a: Area, m: Modulo): boolean {
+  if (!costas(a, m)) return false;
+  const { x0, x1, z0, z1 } = interior(a);
+  const r = m.ret;
+  return deLado(m.frente)
+    ? r.z - z0 <= PERTO_QUINA || z1 - (r.z + r.d) <= PERTO_QUINA
+    : r.x - x0 <= PERTO_QUINA || x1 - (r.x + r.w) <= PERTO_QUINA;
 }
 
 /** De onde a onde vai a coluna na altura. */
@@ -404,7 +595,7 @@ const MINIMO = 0.2;
  * (de pelo menos 20 cm) com o armário encolhido nele. null: já está livre, ou
  * não há saída (aí fica onde soltaram, com o aviso de sempre).
  */
-export function vaoLivre(bloqueios: [number, number][], lo: number, hi: number, ini: number, tam: number): { ini: number; tam: number } | null {
+export function vaoLivre(bloqueios: [number, number][], lo: number, hi: number, ini: number, tam: number, longe = Infinity): { ini: number; tam: number } | null {
   const ordem = bloqueios
     .map(([p, q]): [number, number] => [Math.max(lo, p), Math.min(hi, q)])
     .filter(([p, q]) => q > p)
@@ -422,7 +613,7 @@ export function vaoLivre(bloqueios: [number, number][], lo: number, hi: number, 
   for (const [p, q] of vaos) {
     if (q - p < tam - 0.005) continue;
     const s = Math.min(Math.max(ini, p), q - tam);
-    if (Math.abs(s - ini) < dist) {
+    if (Math.abs(s - ini) < dist && Math.abs(s - ini) <= longe) {
       dist = Math.abs(s - ini);
       melhor = { ini: s, tam };
     }
@@ -434,7 +625,8 @@ export function vaoLivre(bloqueios: [number, number][], lo: number, hi: number, 
     const d = c < p ? p - c : c > q ? c - q : 0;
     if (d < dist && d < tam) {
       dist = d;
-      melhor = { ini: p, tam: q - p };
+      const t = Math.min(tam, q - p);
+      melhor = { ini: Math.min(Math.max(ini, p), q - t), tam: t };
     }
   }
   return melhor;
@@ -454,6 +646,8 @@ export function vaoLivre(bloqueios: [number, number][], lo: number, hi: number, 
 // Embaixo a porta é em L (duas folhas); em cima (aéreo), uma porta diagonal.
 
 const FOLHA = 0.3;
+/** Folga (no canto e entre os dois) que ainda conta como "na quina". */
+const PERTO_QUINA = 0.06;
 
 /** A parede em que o armário encosta as costas, ou null se está solto. */
 function costas(a: Area, m: Modulo): boolean {
@@ -494,9 +688,14 @@ export function formarQuina(a: Area, p: ProjetoArea, ids: string[]): { projeto: 
     const longeA = pertoA + A.ret.d;
     const pertoB = cx ? kx - (B.ret.x + B.ret.w) : B.ret.x - kx;
     const longeB = pertoB + B.ret.w;
-    const aNaQuina = pertoA <= 0.02 && Math.abs(pertoB - dA) <= 0.03;
-    const bNaQuina = pertoB <= 0.02 && Math.abs(pertoA - dB) <= 0.03;
+    // "Um bem terminando a quina e o outro já entrando nela" (Vini, 08/12/2026):
+    // até 6 cm de folga de cada lado ainda conta; a quina fecha o vão.
+    const aNaQuina = pertoA <= PERTO_QUINA && pertoB - dA >= -0.02 && pertoB - dA <= PERTO_QUINA;
+    const bNaQuina = pertoB <= PERTO_QUINA && pertoA - dB >= -0.02 && pertoA - dB <= PERTO_QUINA;
     if (!aNaQuina && !bNaQuina) continue;
+    // Cada braço tem de passar da frente do outro: um armário que cabe
+    // inteiro no quadrado do canto não faz L.
+    if (longeA < dB - 0.01 || longeB < dA - 0.01) continue;
     let lx = Math.min(longeB, dA + FOLHA);
     let lz = Math.min(longeA, dB + FOLHA);
     if (longeB - lx < MINIMO) lx = longeB;
@@ -506,22 +705,32 @@ export function formarQuina(a: Area, p: ProjetoArea, ids: string[]): { projeto: 
     const outros = p.modulos.filter((x) => x.id !== A.id && x.id !== B.id);
     const naQuina = aNaQuina ? A : B;
     const reusa = someA && someB ? naQuina : someA ? A : someB ? B : null;
-    const y = Math.min(A.y, B.y);
+    // Padronizada com o resto: altura, chão, tampo e rodapé do que já estava
+    // no lugar (o vizinho parado), não do que acabou de chegar.
+    const base = o;
+    const y = base.y;
     const q: Modulo = {
       id: reusa?.id ?? idLivre(p.modulos, Date.now()),
       nome: nomeLivre(y >= 1.2 ? 'Aéreo de quina' : 'Armário de quina', outros),
       tipo: 'porta',
       ret: { x: arred(cx ? kx - lx : kx), z: arred(cz ? kz - lz : kz), w: arred(lx), d: arred(lz) },
-      y, h: arred(Math.max(A.y + A.h, B.y + B.h) - y), frente: naQuina.frente,
+      y, h: base.h, frente: naQuina.frente,
       prateleiras: Math.max(A.prateleiras ?? 0, B.prateleiras ?? 0),
       quina: { cx, cz, tx: arred(dA), tz: arred(dB) },
       chaves: [...new Set([...(someA ? A.chaves : []), ...(someB ? B.chaves : [])])],
     };
-    if (A.tampo || B.tampo) q.tampo = true;
-    if (A.rodape || B.rodape) q.rodape = true;
+    if (base.tampo) q.tampo = true;
+    if (base.rodape) q.rodape = true;
+    // O que sobra fica na mesma altura da quina (a fileira inteira igual).
+    const igual = (x: Modulo): Modulo => {
+      const n: Modulo = { ...x, y: q.y, h: q.h };
+      if (q.tampo) n.tampo = true; else delete n.tampo;
+      if (q.rodape) n.rodape = true; else delete n.rodape;
+      return n;
+    };
     const resto: Modulo[] = [];
-    if (!someA) resto.push({ ...A, ret: { ...A.ret, z: arred(cz ? kz - longeA : kz + lz), d: arred(longeA - lz) } });
-    if (!someB) resto.push({ ...B, ret: { ...B.ret, x: arred(cx ? kx - longeB : kx + lx), w: arred(longeB - lx) } });
+    if (!someA) resto.push(igual({ ...A, ret: { ...A.ret, z: arred(cz ? kz - longeA : kz + lz), d: arred(longeA - lz) } }));
+    if (!someB) resto.push(igual({ ...B, ret: { ...B.ret, x: arred(cx ? kx - longeB : kx + lx), w: arred(longeB - lx) } }));
     return { projeto: { ...p, modulos: [...outros, ...resto, q] }, id: q.id };
   }
   return nada;
@@ -558,17 +767,27 @@ export function porNoLugar(a: Area, p: ProjetoArea, ids: string[], frente: Frent
 }
 
 /** Anda 5 cm para a direita (+1) ou a esquerda (−1) de quem olha de frente. */
-export function andar(a: Area, p: ProjetoArea, id: string, sentido: 1 | -1): ProjetoArea {
+// Bate no vizinho: para encostado nele (não entra, não pula por cima).
+export function andar(a: Area, p: ProjetoArea, id: string, sentido: 1 | -1, outros: Outro[] = []): ProjetoArea {
   const lista = todos(a, p);
   const x = lista.find((o) => o.id === id);
   if (!x || x.quina) return p;
+  const ids = pilha(lista, id);
+  const fora = new Set(ids);
   const [ux, uz] = EIXOS[x.frente].u;
   const r = prenderDentro(a, { ...x.ret, x: arred(x.ret.x + ux * 0.05 * sentido), z: arred(x.ret.z + uz * 0.05 * sentido) });
-  return porNoLugar(a, p, pilha(lista, id), x.frente, r);
+  const bl = blocosDe(lista, fora, outros);
+  const faixaCol = faixa(lista.filter((m) => fora.has(m.id)));
+  const livre = semInvadir(a, x.frente, r, faixaCol, bl, { parede: costas(a, x), longe: 0.05, imas: false });
+  if (livre.w !== r.w || livre.d !== r.d) return p;
+  // Solto, o empurrão pode ter sido para o lado: só vale andar na direção pedida.
+  const andou = (livre.x - x.ret.x) * ux + (livre.z - x.ret.z) * uz;
+  if (andou * sentido <= 0.001 || Math.abs((livre.x - x.ret.x) * uz) + Math.abs((livre.z - x.ret.z) * ux) > 0.001) return p;
+  return porNoLugar(a, p, ids, x.frente, livre);
 }
 
 /** Gira a coluna um quarto de volta no lugar (para um armário solto, de ilha). */
-export function girar(a: Area, p: ProjetoArea, id: string): ProjetoArea {
+export function girar(a: Area, p: ProjetoArea, id: string, outros: Outro[] = []): ProjetoArea {
   const lista = todos(a, p);
   const ids = pilha(lista, id);
   const m = lista.find((x) => x.id === id);
@@ -576,7 +795,8 @@ export function girar(a: Area, p: ProjetoArea, id: string): ProjetoArea {
   const larg = deLado(m.frente) ? m.ret.d : m.ret.w;
   const prof = deLado(m.frente) ? m.ret.w : m.ret.d;
   const frente = girarFrente(m.frente, 1);
-  return porNoLugar(a, p, ids, frente, prenderDentro(a, pegada(frente, larg, prof, m.ret.x + m.ret.w / 2, m.ret.z + m.ret.d / 2)));
+  const out = porNoLugar(a, p, ids, frente, prenderDentro(a, pegada(frente, larg, prof, m.ret.x + m.ret.w / 2, m.ret.z + m.ret.d / 2)));
+  return assentar(a, out, id, outros);
 }
 
 // ---------- um armário em cima do outro ----------
@@ -594,7 +814,9 @@ function alturas(m: Modulo): [number, number] {
  */
 export function sobrepostos(a: Area): Conflito[] {
   const mods = (a.modulos ?? []).filter((m) => m.tipo !== 'superficie' || m.tampo);
-  const fixas = a.pecas.filter((p) => p.fixa);
+  // O rodapé da obra fica embaixo dos armários, e o que é fino (tampo,
+  // cuba) é o que vai em cima deles: nenhum dos dois é invasão.
+  const fixas = a.pecas.filter((p) => p.fixa && p.modelo !== 'rodape' && p.h >= 0.05);
   const caixas = [
     ...mods.flatMap((m) => pegadas(m).map((ret) => ({ id: `modulo:${m.id}`, nome: m.nome, ret, alt: alturas(m), mod: true }))),
     ...fixas.map((p) => ({ id: `peca:${a.id}:${p.id}`, nome: NOME_PECA[p.modelo] ?? p.id, ret: p.ret, alt: [p.y ?? 0, (p.y ?? 0) + p.h] as [number, number], mod: false })),
@@ -652,7 +874,7 @@ function idLivre(mods: Modulo[], semente: number): string {
  * escolhe a parede é o arrasto (encaixar). Devolve o projeto e o id do
  * armário principal, que já fica escolhido.
  */
-export function adicionar(a: Area, p: ProjetoArea, modelo: ModeloNovo, semente = Date.now()): { projeto: ProjetoArea; id: string } {
+export function adicionar(a: Area, p: ProjetoArea, modelo: ModeloNovo, semente = Date.now(), outros: Outro[] = []): { projeto: ProjetoArea; id: string } {
   const { x0, x1, z0, z1 } = interior(a);
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const mods = [...p.modulos];
@@ -687,11 +909,14 @@ export function adicionar(a: Area, p: ProjetoArea, modelo: ModeloNovo, semente =
       principal = novo('Bancada', 'superficie', 1.0, 0.5, 0.9, 0.4, { tampo: true });
       break;
   }
-  return { projeto: { ...p, modulos: mods }, id: principal.id };
+  // O meio do cômodo pode estar ocupado (ilha, mesa da obra): sai de cima.
+  // (A coluna é só o que nasceu agora: um igual, no mesmo lugar, não é a mesma pilha.)
+  const novos = mods.slice(p.modulos.length).map((m) => m.id);
+  return { projeto: assentar(a, { ...p, modulos: mods }, principal.id, outros, Infinity, true, novos), id: principal.id };
 }
 
 /** Uma coluna igual, logo ao lado (na mesma parede). */
-export function duplicar(a: Area, p: ProjetoArea, id: string, semente = Date.now()): { projeto: ProjetoArea; id: string } {
+export function duplicar(a: Area, p: ProjetoArea, id: string, semente = Date.now(), outros: Outro[] = []): { projeto: ProjetoArea; id: string } {
   if (ehPeca(id) || p.modulos.find((x) => x.id === id)?.quina) return { projeto: p, id };
   const ids = pilha(p.modulos, id);
   if (!ids.length) return { projeto: p, id };
@@ -716,7 +941,7 @@ export function duplicar(a: Area, p: ProjetoArea, id: string, semente = Date.now
   }
   const novos = mods.slice(p.modulos.length);
   const r = novos.find((x) => x.id === principal)!.ret;
-  const e = encaixar(a, mods, novos.map((x) => x.id), r.x + r.w / 2, r.z + r.d / 2);
+  const e = encaixar(a, todos(a, { ...p, modulos: mods }), novos.map((x) => x.id), r.x + r.w / 2, r.z + r.d / 2, outros);
   return { projeto: porNoLugar(a, { ...p, modulos: mods }, novos.map((x) => x.id), e.frente, e.ret, false), id: principal };
 }
 

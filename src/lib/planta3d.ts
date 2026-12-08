@@ -109,6 +109,8 @@ export interface Planta {
   escolherModulo(id: string | null): void;
   /** O cômodo como está desenhado na tela (com o ajuste aos eletros). */
   areaNaTela(id: AreaId): Area | undefined;
+  /** Editando: o que não é armário e ocupa lugar (geladeira, forno...), menos o que está dentro da coluna ids. */
+  obstaculos(ids: string[]): { ret: Ret; y: number; h: number }[];
   /** Passeio: vai para o cômodo. */
   irPara(id: AreaId): void;
   /** Liga ou desliga o modo de arrastar os móveis. */
@@ -657,7 +659,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
   });
   const contorno = new THREE.LineBasicMaterial({ color: 0xa07a12, transparent: true, opacity: 0.85 });
   const pisos = new Map<AreaId, THREE.Mesh>();
-  const paredes: { meshes: THREE.Mesh[]; meio: THREE.Vector2; normal: THREE.Vector2 }[] = [];
+  const paredes: { meshes: THREE.Mesh[]; meio: THREE.Vector2; normal: THREE.Vector2; fora: THREE.Vector2 | null }[] = [];
   const areasVisiveis = areaFoco ? [areaFoco] : AREAS;
 
   // Sombra macia no chão em volta da maquete.
@@ -758,11 +760,16 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     }
     cheia(u, ub);
     const meio = (trecho[0] + trecho[1]) / 2;
-    paredes.push({
-      meshes,
-      meio: new THREE.Vector2(horizontal ? meio : linha, horizontal ? linha : meio),
-      normal: horizontal ? new THREE.Vector2(0, 1) : new THREE.Vector2(1, 0),
-    });
+    const centro = new THREE.Vector2(horizontal ? meio : linha, horizontal ? linha : meio);
+    const normal = horizontal ? new THREE.Vector2(0, 1) : new THREE.Vector2(1, 0);
+    // Parede de fora: de um dos lados não tem cômodo nem corredor. "fora" aponta para lá.
+    const dentroEm = (v: THREE.Vector2) => {
+      const c = CIRCULACAO;
+      return AREAS.some((a) => v.x > a.ret.x && v.x < a.ret.x + a.ret.w && v.y > a.ret.z && v.y < a.ret.z + a.ret.d)
+        || (v.x > c.x && v.x < c.x + c.w && v.y > c.z && v.y < c.z + c.d);
+    };
+    const mais = dentroEm(centro.clone().addScaledVector(normal, 0.3)), menos = dentroEm(centro.clone().addScaledVector(normal, -0.3));
+    paredes.push({ meshes, meio: centro, normal, fora: mais && !menos ? normal.clone().negate() : !mais && menos ? normal.clone() : null });
   }
 
   // Portas: folha aberta a 90° e o arco de abertura no chão, como na planta.
@@ -808,6 +815,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
         meshes: [verga, topo],
         meio: new THREE.Vector2(horizontal ? meio : p.linha, horizontal ? p.linha : meio),
         normal: horizontal ? new THREE.Vector2(0, 1) : new THREE.Vector2(1, 0),
+        fora: null,
       });
     }
   }
@@ -1303,7 +1311,7 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     const folhas: { gira: THREE.Group; s: number }[] = [];
     const folha = (H: [number, number], F: [number, number], fora: [number, number]) => {
       const L = Math.hypot(F[0] - H[0], F[1] - H[1]);
-      if (L < 0.05) return;
+      if (L < 0.01) return;
       const dir = [(F[0] - H[0]) / L, (F[1] - H[1]) / L];
       const eixo = new THREE.Group();
       eixo.position.set(H[0], 0, H[1]);
@@ -1314,6 +1322,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
       const gira = new THREE.Group();
       eixo.add(gira);
       caixa(gira, L - 0.006, h - 0.006, 0.018, corFrente, L / 2, 0.003, s * 0.009);
+      // Estreita demais para abrir (o braço só cobre a frente do outro): é um
+      // painel fixo, sem puxador.
+      if (L < 0.12) return;
       caixa(gira, 0.016, puxadorAlto, 0.02, mats.dourado, L - 0.05, yPux, s * 0.028);
       folhas.push({ gira, s });
     };
@@ -1799,9 +1810,31 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
 
   const cam2 = new THREE.Vector2();
   const alvo2 = new THREE.Vector2();
+  /** Na visão geral, quanto fica da parede de fora virada para a câmera. */
+  const PAREDE_BAIXA = 0.15;
   function esconderParedesDaFrente() {
-    if (geral || passeio) return;
+    if (passeio) return;
     cam2.set(camera.position.x + LARGURA / 2, camera.position.z + FUNDO / 2);
+    if (geral) {
+      // Pedido do Vini (08/12/2026, "parece que está cortado o apartamento"):
+      // as paredes de fora do lado da câmera tapavam a lavanderia e os
+      // quartos. Elas baixam para um traço, como na planta; as do fundo e as
+      // de dentro continuam no corte de 1,10 m. Giram junto com a vista.
+      for (const p of paredes) {
+        const k = p.fora && p.fora.dot(cam2.clone().sub(p.meio)) > 0 ? PAREDE_BAIXA / ALTURA_CORTE : 1;
+        for (const m of p.meshes) {
+          if (m.scale.y === k) continue;
+          m.position.y = (m.userData.y0 ?? (m.userData.y0 = m.position.y)) * k;
+          m.scale.y = k;
+        }
+      }
+    }
+    // Cortina, quadro e TV da parede que está de costas para a câmera somem.
+    for (const { g, frente, centro } of deParede) {
+      const [dx, dz] = DIRECAO[frente];
+      g.visible = dx * (cam2.x - centro.x) + dz * (cam2.y - centro.y) > -0.3;
+    }
+    if (geral) return;
     alvo2.set(controles.target.x + LARGURA / 2, controles.target.z + FUNDO / 2);
     for (const p of paredes) {
       const ladoCam = p.normal.dot(cam2.clone().sub(p.meio));
@@ -1813,10 +1846,6 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
         mat.depthWrite = !naFrente;
         m.castShadow = !naFrente;
       }
-    }
-    for (const { g, frente, centro } of deParede) {
-      const [dx, dz] = DIRECAO[frente];
-      g.visible = dx * (cam2.x - centro.x) + dz * (cam2.y - centro.y) > -0.3;
     }
   }
 
@@ -2868,6 +2897,9 @@ export function criarPlanta(host: HTMLElement, opcoes: Opcoes): Planta {
     },
     irPara(id) {
       if (passeio) irPara(id);
+    },
+    obstaculos(ids) {
+      return obstaculos(ids);
     },
     areaNaTela(id) {
       const a = planejados.get(id)?.area;

@@ -79,6 +79,10 @@ redesenhada em metros em `shared/planta.ts`.
 - **Início**: o apartamento inteiro em 3D, cortado a 1,1 m de altura como uma
   planta de arquiteto, com o nome e o % de cada cômodo. Tocar num cômodo entra
   nele. No celular a vista gira 90° para a planta ocupar a tela em pé.
+  As paredes de fora que ficam entre a câmera e o apartamento descem para
+  15 cm (08/12/2026, Vini: "tá cortando pela metade a planta, parece que tá
+  cortado o apartamento"): de longe, a parede de 1,1 m da frente tampava a
+  metade de baixo dos cômodos.
 - **Cômodo**: só ele, com paredes inteiras; as que ficam na frente da câmera
   ficam transparentes. A câmera escolhe sozinha o ângulo em que o cômodo
   aparece maior. Arrastar gira.
@@ -454,6 +458,43 @@ outro, eles se ajustam e formam um armário de quina."
 - **Limites**: a quina só se forma entre dois armários de uma coluna só
   (sem nada empilhado) e no canto de duas paredes do cômodo; não há quina
   em ilha. O móvel não desvia da porta (só avisa, como antes).
+
+### Nada invade nada, e a quina já sai no tamanho certo (pedido do Vini, 08/12/2026)
+
+"Esse em vermelho, aviso de espaço: eu queria que isso não invadisse, que
+fosse encaixando. Se eu colocar um bem terminando a quina e o outro já
+entrando na quina, ele tinha que fazer uma quina de móvel, já com o tamanho
+certinho, padronizado com o resto da cozinha. Ou de qualquer outro cômodo."
+
+- **Vale para toda mexida**, não só para o arrasto: **andar 5 cm** para
+  encostado no vizinho (e avisa quando não dá mais); **mudar a largura** para
+  mais do que o vão escorrega até o quanto cresceu e, se nem assim cabe,
+  fica com a largura do vão; **girar**, **duplicar** e **criar** um armário
+  novo (que nasce no meio do cômodo) saem de cima do que já está lá.
+- **Solto (ilha, península)**: sai de cima do outro pelo menor caminho e
+  encosta no vizinho a menos de 8 cm, alinhando a ponta com a dele.
+- **Quina**: até **6 cm** de folga ainda conta como "na quina" (o do canto
+  terminando um pouco antes, o da outra parede um pouco longe da frente
+  dele); a quina fecha o vão. Ela sai com a **altura, o chão, o tampo e o
+  rodapé de quem já estava lá** (o vizinho parado), e o que sobra de cada
+  braço também, para a fileira ficar igual. Armário que cabe inteiro no
+  quadrado do canto (mais estreito que a profundidade do outro) não faz L.
+  Braço que só cobre a frente do outro (folha de menos de 12 cm) vira um
+  painel fixo, sem puxador, como o "canto cego" das cozinhas de verdade.
+- **Encaixar tudo**: projeto salvo antes desta regra pode ter armário
+  entrando em outro. Nos Planejados, um quadro vermelho diz quantos e tem o
+  botão **Encaixar tudo**: os da obra (e o que vocês mudaram de lugar
+  neles) ficam onde estão; dos criados por vocês, primeiro o que está no
+  canto, depois os outros, do mais antigo ao mais novo, cada um vai para o
+  vão livre ao lado (andando no máximo 30 cm, para não pular para o outro
+  lado da torre) ou encolhe para o vão em que está. Depois forma as quinas.
+  Dá para desfazer.
+- Na cozinha de vocês (cópia testada em 08/12/2026): os 6 avisos sumiram;
+  o "Armário de baixo 3" e o "4" viraram um armário de quina em L que vai
+  da parede até a torre (95 cm por 60 cm); os aéreos "2" e "3" viraram um
+  aéreo de quina; o "Armário de baixo 2" ficou com 28 cm (não cabia mais
+  inteiro entre a quina e o "Armário de baixo"), e o "Armário aéreo 3"
+  ficou com 30 cm ao lado da quina de cima.
 
 ## Passeio em 1ª pessoa (pedido do Vini, 08/12/2026)
 
