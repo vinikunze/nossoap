@@ -115,6 +115,17 @@ Se der erro, o texto do aviso importa: mandem o print.
 - [ ] Digitem 100 cm: aparece "não cabe … faltam 2 cm" e a maquete não muda.
       Voltem para a medida certa.
 
+## 4e. Editar os planejados (5 min)
+
+- [ ] Na maquete da **Cozinha**, toquem em **Planejados**. Toquem num
+      armário: ele fica com contorno dourado e o painel mostra as medidas.
+- [ ] Mudem a largura (ex.: 70) e vejam a maquete mudar. Toquem em
+      **Desfazer**.
+- [ ] Com nada selecionado, criem um **Armário aéreo** e arrastem até uma
+      parede: ele encosta sozinho. Testem **Girar** e **← 5 cm**.
+- [ ] Abram o app no outro celular: o armário novo aparece lá também.
+- [ ] No fim, **Voltar ao projeto original** (ou deixem, se gostaram).
+
 ## 5. "Conferir agora" com lojas de verdade (3 min)
 
 Em itens com link de loja, abram o item e toquem em **Conferir agora**.

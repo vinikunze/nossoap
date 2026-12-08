@@ -1,4 +1,5 @@
 import type { MedidasReais } from '../../shared/planta';
+import type { Projeto } from '../../shared/projeto';
 import type { Comodo, Item, Layout, Opcao, OpcoesFinancas, Preco, Presente, Prioridade, ProdutoDoLink, Reserva } from '../../shared/tipos';
 
 export class ErroApi extends Error {
@@ -91,8 +92,9 @@ export const api = {
   entrar: (usuario: string, senha: string) => pedir<{ usuario: string }>('POST', 'entrar', { usuario, senha }),
   sair: () => pedir<{ ok: true }>('POST', 'sair'),
   dados: () =>
-    pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[]; precos: Preco[]; reservas: Reserva[]; medidas: MedidasReais | null }>('GET', 'dados'),
+    pedir<{ comodos: Comodo[]; itens: Item[]; layout: Layout[]; opcoes: Opcao[]; precos: Preco[]; reservas: Reserva[]; medidas: MedidasReais | null; projeto: Projeto | null }>('GET', 'dados'),
   salvarMedidas: (m: MedidasReais) => pedir<{ medidas: MedidasReais | null }>('PUT', 'medidas', m),
+  salvarProjeto: (p: Projeto) => pedir<{ projeto: Projeto | null }>('PUT', 'projeto', p),
   conferirPreco: (tipo: 'itens' | 'opcoes', id: number) =>
     pedir<{ item?: Item; opcao?: Opcao; precos: Preco[] }>('POST', `${tipo}/${id}/conferir-preco`),
   opcoesFinancas: () => pedir<OpcoesFinancas>('GET', 'financas'),

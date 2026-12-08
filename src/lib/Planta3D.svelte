@@ -3,12 +3,13 @@
   // repassa a lista a cada mudança: marcar um item como comprado deixa o
   // móvel sólido na hora.
   import { onMount } from 'svelte';
-  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler } from '@lucide/svelte';
+  import { Plus, Minus, RotateCcw, X, Check, Move, RotateCw, Undo2, TriangleAlert, Shapes, Ruler, PencilRuler } from '@lucide/svelte';
+  import EditorPlanejados from './EditorPlanejados.svelte';
   import type { AreaId, Conflito, Ajuste } from '../../shared/planta';
   import { AREAS } from '../../shared/planta';
   import { totais, orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from './estado.svelte';
-  import type { InfoArea, Medicao, ModuloAberto, MovelEscolhido, Planta } from './planta3d';
+  import type { InfoArea, Medicao, ModuloAberto, ModuloEscolhido, MovelEscolhido, Planta } from './planta3d';
   import { nomeDaPrioridade, type Item } from '../../shared/tipos';
   import { formatar } from '../../shared/dinheiro';
   import { enderecoFotoOpcao } from './api';
@@ -16,7 +17,7 @@
   let { modo }: { modo: 'geral' | AreaId } = $props();
 
   let host: HTMLDivElement;
-  let planta: Planta | null = null;
+  let planta = $state.raw<Planta | null>(null);
   let situacao = $state<'carregando' | 'pronta' | 'sem3d'>('carregando');
   // Armário ou gaveta aberto na maquete: a lista do que vai dentro aparece embaixo.
   let moduloAberto = $state<ModuloAberto | null>(null);
@@ -25,15 +26,24 @@
   let escolhido = $state<MovelEscolhido | null>(null);
   function alternarArrumar() {
     arrumando = !arrumando;
-    if (arrumando) medindo = false;
+    if (arrumando) medindo = editando = false;
     planta?.arrumar(arrumando);
+  }
+  // Editar os planejados: mudar, criar e apagar armários (EditorPlanejados).
+  let editando = $state(false);
+  let moduloEscolhido = $state<ModuloEscolhido | null>(null);
+  let editor = $state<EditorPlanejados | undefined>();
+  function alternarEditar() {
+    editando = !editando;
+    if (editando) medindo = arrumando = false;
+    planta?.editar(editando);
   }
   // Fita métrica: tocar em dois pontos.
   let medindo = $state(false);
   let medicao = $state<Medicao>({ pontos: 0, cm: null });
   function alternarMedir() {
     medindo = !medindo;
-    if (medindo) arrumando = false;
+    if (medindo) arrumando = editando = false;
     planta?.medir(medindo);
   }
   const emMetros = (cm: number) => (cm >= 100 ? `${(cm / 100).toFixed(2).replace('.', ',')} m` : `${cm} cm`);
@@ -55,6 +65,8 @@
   const dica = $derived(
     medindo
       ? `${toque ? 'Toque' : 'Clique'} na parede, no móvel ou no chão · arraste para ${toque && perto ? 'andar' : 'girar'}`
+      : editando
+      ? `Arraste um armário até a parede: ele encosta e emenda no vizinho · arraste o chão para ${toque && perto ? 'andar' : 'girar'}`
       : arrumando
       ? escolhido
         ? `Arraste para mudar de lugar${toque ? '' : ' · Esc solta'}`
@@ -137,6 +149,9 @@
           aoAjustes: (a) => (ajustes = a),
           aoMedir: (m) => (medicao = m),
           aoAproximar: (v) => (perto = v),
+          projeto: $state.snapshot(estado.projeto),
+          aoEscolherModulo: (m) => (moduloEscolhido = m),
+          aoMoverModulos: (_, ids, frente, ret) => editor?.mover(ids, frente, ret),
         });
         situacao = 'pronta';
       })
@@ -152,7 +167,8 @@
   $effect(() => {
     const dados = $state.snapshot(infos) as InfoArea[];
     const layout = $state.snapshot(estado.layout);
-    if (situacao === 'pronta') planta?.atualizar(dados, layout);
+    const projeto = $state.snapshot(estado.projeto);
+    if (situacao === 'pronta') planta?.atualizar(dados, layout, projeto);
   });
 </script>
 
@@ -176,6 +192,16 @@
         <span>{medicao.pontos === 1 ? 'Agora o segundo ponto' : 'Toque no primeiro ponto'}</span>
       {/if}
       <button class="pronto" onclick={alternarMedir}><Check size={16} /> Pronto</button>
+    </div>
+  {:else if editando}
+    <div class="arrumar3d" role="group" aria-label="Editar os planejados">
+      {#if moduloEscolhido}
+        <strong title={moduloEscolhido.modulo.nome}>{moduloEscolhido.modulo.nome}</strong>
+        <span class="so-largo">arraste para mudar de lugar</span>
+      {:else}
+        <span>{toque ? 'Toque' : 'Clique'} num armário para editar</span>
+      {/if}
+      <button class="pronto" onclick={alternarEditar}><Check size={16} /> Pronto</button>
     </div>
   {:else if arrumando}
     <div class="arrumar3d" role="group" aria-label="Arrumar os móveis">
@@ -204,11 +230,12 @@
   <div class="barra3d">
     {#if situacao === 'pronta'}
       <div class="botoes3d">
-        <button onclick={() => planta?.aproximar(1.25)} aria-label="Afastar a maquete"><Minus size={18} /></button>
-        <button onclick={() => planta?.aproximar(0.8)} aria-label="Aproximar a maquete"><Plus size={18} /></button>
+        <button class="zoom" onclick={() => planta?.aproximar(1.25)} aria-label="Afastar a maquete"><Minus size={18} /></button>
+        <button class="zoom" onclick={() => planta?.aproximar(0.8)} aria-label="Aproximar a maquete"><Plus size={18} /></button>
         <button onclick={() => planta?.recentrar()} aria-label="Voltar para a vista inicial"><RotateCcw size={17} /></button>
         {#if modo !== 'geral'}
           <button class="arrumar" onclick={alternarArrumar} aria-pressed={arrumando}><Move size={17} /> {arrumando ? 'Arrumando' : 'Arrumar'}</button>
+          <button class="arrumar" onclick={alternarEditar} aria-pressed={editando}><PencilRuler size={17} /> Planejados</button>
         {/if}
         <button class="arrumar medir" class:so-icone={modo !== 'geral'} onclick={alternarMedir} aria-pressed={medindo} aria-label="Fita métrica" title="Fita métrica"><Ruler size={17} /><span class="rot">Medir</span></button>
       </div>
@@ -219,7 +246,7 @@
     <section class="avisos3d" aria-live="polite">
       <h3><TriangleAlert size={16} /> {avisos.length === 1 ? 'Um aviso' : `${avisos.length} avisos`} de espaço</h3>
       <ul>
-        {#each avisos as a (a.id + a.tipo)}<li>{a.texto}.</li>{/each}
+        {#each avisos as a (a.id + a.tipo + a.texto)}<li>{a.texto}.</li>{/each}
       </ul>
       <small>
         Marcado em vermelho no chão da maquete.
@@ -228,6 +255,9 @@
           : 'A planta é aproximada: na dúvida, meçam (dá para pôr as medidas reais em Ajustes).'}
       </small>
     </section>
+  {/if}
+  {#if editando && modo !== 'geral' && situacao === 'pronta'}
+    <EditorPlanejados bind:this={editor} {modo} escolhido={moduloEscolhido} {planta} />
   {/if}
   {#if ajustes.length && situacao === 'pronta'}
     <section class="ajustes3d" aria-live="polite">
@@ -422,6 +452,9 @@
   .arrumar3d .pronto :global(svg) { color: var(--dourado-claro); }
   .botoes3d .arrumar { width: auto; padding: 0 var(--esp-3); gap: 6px; display: inline-flex; font-size: var(--fs-200); font-weight: var(--fw-semi); }
   /* No cômodo, ao lado do Arrumar, o celular estreito não tem espaço para o texto. */
+  /* No celular estreito, os botões de zoom saem (os dois dedos fazem isso) para caber Planejados. */
+  @media (max-width: 420px) and (pointer: coarse) { .botoes3d .zoom { display: none; } }
+  @media (max-width: 420px) { .arrumar3d .so-largo { display: none; } }
   @media (max-width: 420px) {
     .botoes3d .medir.so-icone { width: 40px; padding: 0; justify-content: center; }
     .botoes3d .medir.so-icone .rot { display: none; }

@@ -64,7 +64,8 @@ export interface Peca {
   acompanha?: boolean;
 }
 
-export type TipoModulo = 'gaveta' | 'porta' | 'superficie';
+/** Aberto: nicho ou prateleira sem porta (pedido do Vini, 08/12/2026). */
+export type TipoModulo = 'gaveta' | 'porta' | 'superficie' | 'aberto';
 
 /** Pedaço de móvel planejado que guarda coisas: gaveta, armário com porta ou bancada. */
 export interface Modulo {
@@ -79,8 +80,12 @@ export interface Modulo {
   frente: Frente;
   /** Porta: lado da dobradiça, olhando de frente. */
   dobradica?: 'esq' | 'dir';
-  /** Porta: quantas prateleiras dentro. */
+  /** Porta ou aberto: quantas prateleiras dentro. */
   prateleiras?: number;
+  /** Tampo de pedra em cima (armário novo de baixo, bancada). */
+  tampo?: boolean;
+  /** Rodapé recuado embaixo, do chão até a base. */
+  rodape?: boolean;
   chaves: string[];
 }
 

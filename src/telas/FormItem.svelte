@@ -7,7 +7,7 @@
   import { PRIORIDADES } from '../../shared/tipos';
   import { linkValido } from '../../shared/texto';
   import { formatar } from '../../shared/dinheiro';
-  import { area, pecaDoItem, moduloDoItem, espacoDaPeca, areaProvavel, planejar, chavePeca, NOME_PECA } from '../../shared/planta';
+  import { pecaDoItem, moduloDoItem, espacoDaPeca, areaProvavel, planejar, chavePeca, conflitos, caixasDe, montar, NOME_PECA } from '../../shared/planta';
   import { orcamentoDo, diferencaDaOpcao } from '../../shared/resumo';
   import { estado } from '../lib/estado.svelte';
   import { api, novaChave, enderecoFoto, enderecoFotoOpcao } from '../lib/api';
@@ -89,7 +89,8 @@
   // Lugar dele na maquete: o espaço desenhado, para comparar com a medida.
   const espaco = $derived.by(() => {
     const c = comodoId === null ? undefined : estado.comodo(comodoId);
-    const a = area(c?.area);
+    // Com os planejados que vocês desenharam, se desenharam (estado.areaDe).
+    const a = estado.areaDe(c?.area);
     const p = a && nome.trim() && !guardar ? pecaDoItem(a, nome) : undefined;
     if (!p || p.fixa) return null;
     const e = espacoDaPeca(p);
@@ -101,9 +102,16 @@
     // ajustam. Diz o que muda, ou quanto falta se não couber nem assim.
     let planejado: { cabe: boolean; texto: string } | null = null;
     const naLinha = a?.linha?.colunas.some((col) => col.eletros?.includes(p.id)) || (a?.torre && [a.torre.forno, a.torre.micro].includes(p.id));
-    if (a && naLinha && (largura || altura)) {
-      const esteItem = { ...(base ?? {}), id: base?.id ?? -1, nome, largura_cm: cm(largura), altura_cm: cm(altura), profundidade_cm: cm(profundidade), guardar_em: null } as Item;
-      const outros = estado.itens.filter((i) => i.comodo_id === comodoId && i.id !== base?.id && pecaDoItem(a, i.nome) !== p);
+    const desenhado = !!(a && estado.projeto[a.id]);
+    const esteItem = { ...(base ?? {}), id: base?.id ?? -1, nome, largura_cm: cm(largura), altura_cm: cm(altura), profundidade_cm: cm(profundidade), guardar_em: null } as Item;
+    const outros = a ? estado.itens.filter((i) => i.comodo_id === comodoId && i.id !== base?.id && pecaDoItem(a, i.nome) !== p) : [];
+    if (a && desenhado && (largura || altura || profundidade)) {
+      // Planejados desenhados por vocês não se ajustam sozinhos: só confere.
+      const meus = conflitos(a, caixasDe(a, montar(a, [...outros, esteItem], estado.layout))).filter((x) => x.id === chavePeca(a.id, p));
+      planejado = meus.length
+        ? { cabe: false, texto: meus.map((x) => x.texto).join('; ') + '.' }
+        : { cabe: true, texto: 'Cabe nos planejados que vocês desenharam.' };
+    } else if (a && naLinha && (largura || altura)) {
       const plan = planejar(a, [...outros, esteItem], estado.layout);
       const meu = plan.avisos.find((x) => x.id === chavePeca(a.id, p));
       if (meu) planejado = { cabe: false, texto: meu.texto.replace(/^.*?não (cabe|cabem)/, 'Não cabe') + '.' };
@@ -115,7 +123,7 @@
   });
 
   // Armários, gavetas e bancadas do cômodo, e para onde o nome mandaria o item.
-  const areaDoItem = $derived(area(comodoId === null ? undefined : estado.comodo(comodoId)?.area));
+  const areaDoItem = $derived(estado.areaDe(comodoId === null ? undefined : estado.comodo(comodoId)?.area));
   const modulosDaArea = $derived(areaDoItem?.modulos ?? []);
   const automatico = $derived.by(() => {
     if (!areaDoItem || !nome.trim()) return '';

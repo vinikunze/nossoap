@@ -213,6 +213,17 @@ MCP, registre também em `d1_migrations`.
   mesmo na altura. Devolve uma cópia da área, nunca mexe em `AREAS`; a
   maquete chama a cada montagem e o formulário chama com o item que está
   sendo digitado. Sem `linha` nem `torre`, devolve a área como está.
+- **Planejados editados são uma foto** (`shared/projeto.ts`, migração
+  0008, 08/12/2026): a tabela `projeto` tem uma linha por cômodo com os
+  módulos e as peças como ficaram depois de `planejar`. `comProjeto` troca a
+  área por essa foto e tira `linha`/`torre`, então o ajuste automático aos
+  eletros para naquele cômodo. Foi de propósito: misturar o que o casal
+  desenhou com um ajuste automático por cima faria armários andarem sozinhos.
+  "Voltar ao projeto original" apaga a linha. Quem lê é sempre
+  `estado.areaDe(id)`, nunca `area(id)` direto. O servidor valida tudo
+  (`validarProjeto`) e grava o projeto inteiro de uma vez (DELETE + INSERT
+  num batch). Armários com a mesma pegada (gavetas empilhadas, torre) andam
+  juntos: é a `pilha`.
 - **Presente recebido mora em `reservas`** (migração 0006): `recebido_em`,
   `agradecido_em` e `pelo_link` (0 = anotado pelo casal, com um código de
   desfazer que ninguém tem). Comprar com `presente_de` e desfazer devolvem o
